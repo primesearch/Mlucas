@@ -2310,8 +2310,10 @@ uint64	mi64_add_cyin(const uint64 x[], const uint64 y[], uint64 z[], uint32 len,
 
 	uint64	mi64_add(const uint64 x[], const uint64 y[], uint64 z[], uint32 len)
 	{
-		// v21: the C implementation asserts len != 0; the ASM path must do the same, since its loop
-		// counter setup ("decq" before the first termination check) would treat len == 0 as 2^64:
+		// v21: guard len == 0 - the ASM loop's "decq" precedes its first termination check, so a zero
+		// length would run 2^64 iterations. Note this does *not* restore parity with the C variant: the
+		// live C arm below silently returns 0 for len == 0, its matching assert being dead code inside
+		// an "#if 0" block. Aborting is the safer of the two, but the two arms now differ:
 		ASSERT(len != 0, "mi64_add: zero-length array!");
 	#if 0//def USE_AVX
 		#error experimental-only code ... still needs debugging! [Jul 2016 - carry into topmost word missing]
