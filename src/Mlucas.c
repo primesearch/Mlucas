@@ -4600,8 +4600,9 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 	// A Fermat residue does not depend on the FFT length, so for Fermat numbers matching the index is enough:
 	// copy that entry's reference residues into the user slot, which keeps the user's FFT length. The table
 	// only has Pepin-test residues for 100, 1000 and 10000 iterations, so any other -iters count (with no -iters,
-	// the default set below, before the timing-test loop) and any other test type are left unchecked:
-	if(selfTest && userSetExponent) {
+	// the default set below, before the timing-test loop) and any other test type are left unchecked.
+	// Not for p-1, whose stage 1 residue has nothing in common with the tabulated primality-test ones:
+	if(selfTest && userSetExponent && testType != TEST_TYPE_PM1) {
 		if(modType == MODULUS_TYPE_FERMAT) {
 			j = iters ? iters : (NTHREADS > 4 ? 1000 : 100);	// Same default as at the top of the timing-test loop
 			for(i = 0; i < numFerm; i++) {
@@ -5023,13 +5024,18 @@ TIMING_TEST_LOOP:
 			++radix_set;
 		}
 
-		// If get no successful reference-Res64-matching results, or less than half of results @this FFT length match, skip it:
-		// The denominator counts only the radix sets this build can actually run: ones which self-rejected with
+		// The denominator below counts only the radix sets this build can actually run: ones which self-rejected with
 		// ERR_RADIX0_UNAVAILABLE are unimplemented here, not wrong, so counting them as failures would discard an
 		// FFT length whose remaining radix sets all produce the correct residue. When every set was skipped the
 		// (radix_best < 0) test still catches the length, so no cfg entry gets written on a vacuous 0-of-0.
 		nradix_set_tried = radix_set - nradix_set_skipped;	// #radix-sets actually attempted by this build
-		if(radix_best < 0 || runtime_best == 0.0 || nradix_set_succeed < (nradix_set_tried+1)/2)
+		// A command-line p-1 run is not a timing test: its residue is a stage 1 one, and its runtime covers PM1_S1_PROD_BITS
+		// iterations rather than iters, so neither belongs in the cfg file:
+		if(testType == TEST_TYPE_PM1) {
+			// Nothing to record
+		}
+		// If get no successful reference-Res64-matching results, or less than half of results @this FFT length match, skip it:
+		else if(radix_best < 0 || runtime_best == 0.0 || nradix_set_succeed < (nradix_set_tried+1)/2)
 		{
 			sprintf(cbuf, "WARNING: %d of %d radix-sets at FFT length %u K passed (%d skipped as unavailable in this build) - skipping it. PLEASE CHECK YOUR BUILD OPTIONS.\n",nradix_set_succeed,nradix_set_tried,iarg,nradix_set_skipped);
 			fprintf(stderr,"%s", cbuf);
