@@ -306,7 +306,7 @@ for arg in "$@"; do
 			STATIC=1
 			;;
 		debug)
-			# Level 1 is -Og, level 2 adds -O0 plus ASan/UBSan; see the CFLAGS block below.
+			# Level 1 is -Og, level 2 adds ASan/UBSan on top; see the CFLAGS block below.
 			((++DEBUG))
 			;;
 		nolto)
@@ -684,17 +684,19 @@ else
 	if ((DEBUG)); then
 		# LTO is deliberately left off for debug builds: it defeats single-stepping and can hide warnings.
 		if ((DEBUG > 1)); then
-			# Level 2: fully unoptimized, with AddressSanitizer and UndefinedBehaviorSanitizer. The flags
-			# go into CFLAGS, which the link recipe also uses, so the runtime is linked in as well.
+			# Level 2: -Og plus AddressSanitizer and UndefinedBehaviorSanitizer. The flags go into CFLAGS,
+			# which the link recipe also uses, so the runtime is linked in as well. Deliberately not -O0:
+			# without some optimization clang cannot fit several of the inline asm blocks (dft_macro.c,
+			# the radix dif_dit_pass files, twopmodq192.c) into their register constraints.
 			if try_flag -fsanitize=address,undefined -fno-omit-frame-pointer; then
-				C_ARGS+=(-O0 -fsanitize=address,undefined -fno-omit-frame-pointer)
-				echo "Building with debug flags (-O0, ASan+UBSan) and without LTO."
+				C_ARGS+=(-Og -fsanitize=address,undefined -fno-omit-frame-pointer)
+				echo "Building with debug flags (-Og, ASan+UBSan) and without LTO."
 			else
-				echo "Warning: ${CC:-gcc} does not support -fsanitize=address,undefined ... building unoptimized without them." >&2
-				C_ARGS+=(-O0)
+				echo "Warning: ${CC:-gcc} does not support -fsanitize=address,undefined ... building with -Og alone." >&2
+				C_ARGS+=(-Og)
 			fi
 		else
-			# Level 1: -Og keeps the code steppable without giving up all optimization.
+			# Level 1: -Og keeps the code steppable.
 			C_ARGS+=(-Og)
 			echo "Building with debug flags (-Og) and without LTO."
 		fi
