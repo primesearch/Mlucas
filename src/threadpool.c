@@ -76,6 +76,17 @@ me at: heber.tomer@gmail.com
 
 #ifdef MULTITHREAD	// Wrap contents of this file in flag (set via platform.h at compile time) ensuring no code built in unthreaded mode
 
+	/* A failed wait leaves the pool one worker short or a task unfinished, and its caller waiting for
+	work that never completes. Nothing can be done about that here, so report the error code (pthread
+	functions return it and do not set errno) and stop the program. */
+	static void threadpool_check(const char *what, int err)
+	{
+		if (err) {
+			fprintf(stderr, "threadpool: %s failed: %s\n", what, strerror(err));
+			abort();
+		}
+	}
+
 	#define THREAD_POOL_DEBUG	0
 
 	#if THREAD_POOL_DEBUG
@@ -227,14 +238,7 @@ me at: heber.tomer@gmail.com
 
 		while (threadpool_queue_is_empty(&(pool->tasks_queue)) && !pool->stop_flag) {
 			/* Block until a new task arrives. */
-			if (pthread_cond_wait(&(pool->new_tasks_cond),&(pool->mutex))) {
-				perror("pthread_cond_wait: ");
-				if (pthread_mutex_unlock(&(pool->mutex))) {
-					perror("pthread_mutex_unlock: ");
-				}
-
-				return NULL;
-			}
+			threadpool_check("pthread_cond_wait", pthread_cond_wait(&(pool->new_tasks_cond),&(pool->mutex)));
 		}
 
 		if (pool->stop_flag) {
@@ -818,14 +822,7 @@ me at: heber.tomer@gmail.com
 			}
 
 			/* blocking is set to 1, wait until free_tasks queue has a task to obtain. */
-			if (pthread_cond_wait(&(pool->free_tasks_cond),&(pool->free_tasks_mutex))) {
-				perror("pthread_cond_wait: ");
-				if (pthread_mutex_unlock(&(pool->free_tasks_mutex))) {
-					perror("pthread_mutex_unlock: ");
-				}
-
-				return -1;
-			}
+			threadpool_check("pthread_cond_wait", pthread_cond_wait(&(pool->free_tasks_cond),&(pool->free_tasks_mutex)));
 		}
 
 		/* Obtain an empty task. */
@@ -899,14 +896,7 @@ me at: heber.tomer@gmail.com
 			}
 
 			/* blocking is set to 1, wait until free_tasks queue is full */
-			if (pthread_cond_wait(&(pool->tasks_done_cond),&(pool->free_tasks_mutex))) {
-				perror("pthread_cond_wait: ");
-				if (pthread_mutex_unlock(&(pool->free_tasks_mutex))) {
-					perror("pthread_mutex_unlock: ");
-				}
-
-				return -1;
-			}
+			threadpool_check("pthread_cond_wait", pthread_cond_wait(&(pool->tasks_done_cond),&(pool->free_tasks_mutex)));
 		}
 
 		if (pthread_mutex_unlock(&(pool->free_tasks_mutex))) {
