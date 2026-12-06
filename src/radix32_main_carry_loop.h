@@ -282,6 +282,8 @@ for(int k=1; k <= khi; k++)	/* Do n/(radix(1)*nwt) outer loop executions...	*/
 			ctmp->re = ctmp->im = wtlp1;	ctmp += 2;
 			ctmp->re = ctmp->im = wtnm1;
 
+			// As in radix64_main_carry_loop.h, but checked before the pointers are formed, as forming one out of range is already undefined:
+			ASSERT(col+(int)ii >= 0 && co2-1-(int)ii >= 0 && co3-1-(int)ii >= 0, "wt1[] carry-weight index underflow - carry-chain state corrupted");
 			add1 = &wt1[col  +(int)ii];	/* Don't use add0 here, to avoid need to reload main-array address */
 			add2 = &wt1[co2-1-(int)ii];
 			add3 = &wt1[co3-1-(int)ii];
