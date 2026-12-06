@@ -76,9 +76,10 @@ me at: heber.tomer@gmail.com
 
 #ifdef MULTITHREAD	// Wrap contents of this file in flag (set via platform.h at compile time) ensuring no code built in unthreaded mode
 
-	/* A failed wait leaves the pool one worker short or a task unfinished, and its caller waiting for
-	work that never completes. Nothing can be done about that here, so report the error code (pthread
-	functions return it and do not set errno) and stop the program. */
+	/* A failed wait, lock, unlock or broadcast leaves the pool one worker short, a task unfinished or a
+	mutex in an unknown state, and its caller waiting for work that never completes; a failed join leaves
+	a worker that may still use the pool being freed. Nothing can be done about that here, so report the
+	error code (pthread functions return it and do not set errno) and stop the program. */
 	static void threadpool_check(const char *what, int err)
 	{
 		if (err) {
@@ -231,10 +232,7 @@ me at: heber.tomer@gmail.com
 		stop_flag set, the wait loop below falls straight through to the locked check that returns NULL. */
 
 		/* Obtain a task */
-		if (pthread_mutex_lock(&(pool->mutex))) {
-			perror("pthread_mutex_lock: ");
-			return NULL;
-		}
+		threadpool_check("pthread_mutex_lock", pthread_mutex_lock(&(pool->mutex)));
 
 		while (threadpool_queue_is_empty(&(pool->tasks_queue)) && !pool->stop_flag) {
 			/* Block until a new task arrives. */
@@ -243,9 +241,7 @@ me at: heber.tomer@gmail.com
 
 		if (pool->stop_flag) {
 			/* The pool should shut down return NULL. */
-			if (pthread_mutex_unlock(&(pool->mutex))) {
-				perror("pthread_mutex_unlock: ");
-			}
+			threadpool_check("pthread_mutex_unlock", pthread_mutex_unlock(&(pool->mutex)));
 			return NULL;
 		}
 
@@ -254,10 +250,7 @@ me at: heber.tomer@gmail.com
 			REPORT_ERROR("Failed to obtain a task from the jobs queue.");
 		}
 
-		if (pthread_mutex_unlock(&(pool->mutex))) {
-			perror("pthread_mutex_unlock: ");
-			return NULL;
-		}
+		threadpool_check("pthread_mutex_unlock", pthread_mutex_unlock(&(pool->mutex)));
 
 		return task;
 	}
@@ -511,13 +504,10 @@ me at: heber.tomer@gmail.com
 			if (task == NULL) {
 				/* Re-read the flag under the mutex - see the note in threadpool_task_get_task(). This
 				only selects which diagnostic to print; both arms exit the worker loop. */
-				int stopping = 0;
-				if (pthread_mutex_lock(&(pool->mutex)) == 0) {
-					stopping = pool->stop_flag;
-					if (pthread_mutex_unlock(&(pool->mutex))) {
-						perror("pthread_mutex_unlock: ");
-					}
-				}
+				int stopping;
+				threadpool_check("pthread_mutex_lock", pthread_mutex_lock(&(pool->mutex)));
+				stopping = pool->stop_flag;
+				threadpool_check("pthread_mutex_unlock", pthread_mutex_unlock(&(pool->mutex)));
 				if (stopping) {
 					/* Worker thr needs to exit (thread pool was shutdown). */
 					break;
@@ -543,17 +533,11 @@ me at: heber.tomer@gmail.com
 
 			/* Release the task by returning it to the free_task_queue. */
 			threadpool_task_clear(task);
-			if (pthread_mutex_lock(&(pool->free_tasks_mutex))) {
-				perror("pthread_mutex_lock: ");
-				REPORT_ERROR("The worker thread has exited.");
-				break;
-			}
+			threadpool_check("pthread_mutex_lock", pthread_mutex_lock(&(pool->free_tasks_mutex)));
 
 			if (threadpool_queue_enqueue(&(pool->free_tasks_queue),task)) {
 				REPORT_ERROR("Failed to enqueue a task to free tasks queue.");
-				if (pthread_mutex_unlock(&(pool->free_tasks_mutex))) {
-					perror("pthread_mutex_unlock: ");
-				}
+				threadpool_check("pthread_mutex_unlock", pthread_mutex_unlock(&(pool->free_tasks_mutex)));
 
 				REPORT_ERROR("The worker thread has exited.");
 				break;
@@ -561,34 +545,16 @@ me at: heber.tomer@gmail.com
 
 			if (threadpool_queue_getsize(&(pool->free_tasks_queue)) == 1) {
 				/* Notify all waiting threads that new tasks can added. */
-				if (pthread_cond_broadcast(&(pool->free_tasks_cond))) {
-					perror("pthread_cond_broadcast: ");
-					if (pthread_mutex_unlock(&(pool->free_tasks_mutex))) {
-						perror("pthread_mutex_unlock: ");
-					}
-
-					break;
-				}
+				threadpool_check("pthread_cond_broadcast", pthread_cond_broadcast(&(pool->free_tasks_cond)));
 			}
 
 			if (threadpool_queue_is_full(&(pool->free_tasks_queue)) == 1) {
 				/* Notify any waiting threads that threadpool is not busy */
 
-				if (pthread_cond_broadcast(&(pool->tasks_done_cond))) {
-					perror("pthread_cond_broadcast: ");
-					if (pthread_mutex_unlock(&(pool->free_tasks_mutex))) {
-						perror("pthread_mutex_unlock: ");
-					}
-
-					break;
-				}
+				threadpool_check("pthread_cond_broadcast", pthread_cond_broadcast(&(pool->tasks_done_cond)));
 			}
 
-			if (pthread_mutex_unlock(&(pool->free_tasks_mutex))) {
-				perror("pthread_mutex_unlock: ");
-				REPORT_ERROR("The worker thread has exited.");
-				break;
-			}
+			threadpool_check("pthread_mutex_unlock", pthread_mutex_unlock(&(pool->free_tasks_mutex)));
 		}
 
 		/* tear down thread-local state */
@@ -614,13 +580,9 @@ me at: heber.tomer@gmail.com
 	{
 		int i;
 
-		/* Wakeup all worker threads (broadcast operation). */
-		if (pthread_mutex_lock(&(pool->mutex))) {
-			perror("pthread_mutex_lock: ");
-			REPORT_ERROR("Warning: Memory was not released.");
-			REPORT_ERROR("Warning: Some of the worker threads may have failed to exit.");
-			return;
-		}
+		/* Wakeup all worker threads (broadcast operation). A failure here or in the join below would leave
+		workers behind that may still use the pool, so it stops the program rather than return or free. */
+		threadpool_check("pthread_mutex_lock", pthread_mutex_lock(&(pool->mutex)));
 
 		/* Set the stop flag under the same mutex the workers hold when they read it, and before the
 		broadcast that wakes them. It is declared volatile, but volatile is not synchronisation: the
@@ -628,25 +590,13 @@ me at: heber.tomer@gmail.com
 		ThreadSanitizer reports as a data race in threadpool_free() on every run. */
 		pool->stop_flag = 1;
 
-		if (pthread_cond_broadcast(&(pool->new_tasks_cond))) {
-			perror("pthread_cond_broadcast: ");
-			REPORT_ERROR("Warning: Memory was not released.");
-			REPORT_ERROR("Warning: Some of the worker threads may have failed to exit.");
-			return;
-		}
+		threadpool_check("pthread_cond_broadcast", pthread_cond_broadcast(&(pool->new_tasks_cond)));
 
-		if (pthread_mutex_unlock(&(pool->mutex))) {
-			perror("pthread_mutex_unlock: ");
-			REPORT_ERROR("Warning: Memory was not released.");
-			REPORT_ERROR("Warning: Some of the worker threads may have failed to exit.");
-			return;
-		}
+		threadpool_check("pthread_mutex_unlock", pthread_mutex_unlock(&(pool->mutex)));
 
 		/* Wait until all worker threads are done. */
 		for (i = 0; i < pool->num_of_threads; i++) {
-			if (pthread_join(pool->thr_arr[i],NULL)) {
-				perror("pthread_join: ");
-			}
+			threadpool_check("pthread_join", pthread_join(pool->thr_arr[i],NULL));
 		}
 
 		/* shut down any tasks that are still waiting */
@@ -675,33 +625,33 @@ me at: heber.tomer@gmail.com
 				int queue_size,
 				thread_control_t *t)
 	{
-		int i;
+		int i, err;
 		struct threadpool *pool = (struct threadpool *)CALLOC(1,
 						sizeof(struct threadpool));
 
 		/* Init the mutex and cond vars. */
-		if (pthread_mutex_init(&(pool->free_tasks_mutex),NULL)) {
-			perror("pool->free_tasks_mutex init: ");
+		if ((err = pthread_mutex_init(&(pool->free_tasks_mutex),NULL))) {
+			fprintf(stderr, "threadpool: pthread_mutex_init of pool->free_tasks_mutex failed: %s\n", strerror(err));
 			free(pool);
 			return NULL;
 		}
-		if (pthread_mutex_init(&(pool->mutex),NULL)) {
-			perror("pool->mutex init: ");
+		if ((err = pthread_mutex_init(&(pool->mutex),NULL))) {
+			fprintf(stderr, "threadpool: pthread_mutex_init of pool->mutex failed: %s\n", strerror(err));
 			free(pool);
 			return NULL;
 		}
-		if (pthread_cond_init(&(pool->free_tasks_cond),NULL)) {
-			perror("pool->free_tasks_cond init: ");
+		if ((err = pthread_cond_init(&(pool->free_tasks_cond),NULL))) {
+			fprintf(stderr, "threadpool: pthread_cond_init of pool->free_tasks_cond failed: %s\n", strerror(err));
 			free(pool);
 			return NULL;
 		}
-		if (pthread_cond_init(&(pool->tasks_done_cond),NULL)) {
-			perror("pool->tasks_done_cond init: ");
+		if ((err = pthread_cond_init(&(pool->tasks_done_cond),NULL))) {
+			fprintf(stderr, "threadpool: pthread_cond_init of pool->tasks_done_cond failed: %s\n", strerror(err));
 			free(pool);
 			return NULL;
 		}
-		if (pthread_cond_init(&(pool->new_tasks_cond),NULL)) {
-			perror("pool->new_tasks_cond init: ");
+		if ((err = pthread_cond_init(&(pool->new_tasks_cond),NULL))) {
+			fprintf(stderr, "threadpool: pthread_cond_init of pool->new_tasks_cond failed: %s\n", strerror(err));
 			free(pool);
 			return NULL;
 		}
@@ -744,10 +694,10 @@ me at: heber.tomer@gmail.com
 			pool->thr_init[i].pool = pool;
 			pool->thr_init[i].control = *t;
 
-			if (pthread_create(&(pool->thr_arr[i]),NULL,
+			if ((err = pthread_create(&(pool->thr_arr[i]),NULL,
 					worker_thr_routine,
-					&(pool->thr_init[i]))) {
-				perror("pthread_create:");
+					&(pool->thr_init[i])))) {
+				fprintf(stderr, "threadpool: pthread_create failed: %s\n", strerror(err));
 
 				threadpool_free(pool);
 				return NULL;
@@ -804,19 +754,13 @@ me at: heber.tomer@gmail.com
 			return -1;
 		}
 
-		if (pthread_mutex_lock(&(pool->free_tasks_mutex))) {
-			perror("pthread_mutex_lock: ");
-			return -1;
-		}
+		threadpool_check("pthread_mutex_lock", pthread_mutex_lock(&(pool->free_tasks_mutex)));
 
 		/* Check if the free task queue is empty. */
 		while (threadpool_queue_is_empty(&(pool->free_tasks_queue))) {
 			if (!blocking) {
 				/* Return immediately if the command is non blocking. */
-				if (pthread_mutex_unlock(&(pool->free_tasks_mutex))) {
-					perror("pthread_mutex_unlock: ");
-					return -1;
-				}
+				threadpool_check("pthread_mutex_unlock", pthread_mutex_unlock(&(pool->free_tasks_mutex)));
 
 				return -2;
 			}
@@ -828,69 +772,43 @@ me at: heber.tomer@gmail.com
 		/* Obtain an empty task. */
 		if ((task = (task_control_t *)threadpool_queue_dequeue(&(pool->free_tasks_queue))) == NULL) {
 			REPORT_ERROR("Failed to obtain an empty task from the free tasks queue.");
-			if (pthread_mutex_unlock(&(pool->free_tasks_mutex))) {
-				perror("pthread_mutex_unlock: ");
-			}
+			threadpool_check("pthread_mutex_unlock", pthread_mutex_unlock(&(pool->free_tasks_mutex)));
 
 			return -1;
 		}
 
-		if (pthread_mutex_unlock(&(pool->free_tasks_mutex))) {
-			perror("pthread_mutex_unlock: ");
-			return -1;
-		}
+		threadpool_check("pthread_mutex_unlock", pthread_mutex_unlock(&(pool->free_tasks_mutex)));
 
 		*task = *new_task;
 
 		/* Add the task, to the tasks queue. */
-		if (pthread_mutex_lock(&(pool->mutex))) {
-			perror("pthread_mutex_lock: ");
-			return -1;
-		}
+		threadpool_check("pthread_mutex_lock", pthread_mutex_lock(&(pool->mutex)));
 
 		if (threadpool_queue_enqueue(&(pool->tasks_queue),task)) {
 			REPORT_ERROR("Failed to add a new task to the tasks queue.");
-			if (pthread_mutex_unlock(&(pool->mutex))) {
-				perror("pthread_mutex_unlock: ");
-			}
+			threadpool_check("pthread_mutex_unlock", pthread_mutex_unlock(&(pool->mutex)));
 			return -1;
 		}
 
 		if (threadpool_queue_getsize(&(pool->tasks_queue)) == 1) {
 			/* Notify all worker threads that there are new jobs. */
-			if (pthread_cond_broadcast(&(pool->new_tasks_cond))) {
-				perror("pthread_cond_broadcast: ");
-				if (pthread_mutex_unlock(&(pool->mutex))) {
-					perror("pthread_mutex_unlock: ");
-				}
-
-				return -1;
-			}
+			threadpool_check("pthread_cond_broadcast", pthread_cond_broadcast(&(pool->new_tasks_cond)));
 		}
 
-		if (pthread_mutex_unlock(&(pool->mutex))) {
-			perror("pthread_mutex_unlock: ");
-			return -1;
-		}
+		threadpool_check("pthread_mutex_unlock", pthread_mutex_unlock(&(pool->mutex)));
 
 		return 0;
 	}
 
 	int threadpool_drain(struct threadpool *pool, int blocking)
 	{
-		if (pthread_mutex_lock(&(pool->free_tasks_mutex))) {
-			perror("pthread_mutex_lock: ");
-			return -1;
-		}
+		threadpool_check("pthread_mutex_lock", pthread_mutex_lock(&(pool->free_tasks_mutex)));
 
 		/* Check if the free task queue is full. */
 		while (!threadpool_queue_is_full(&(pool->free_tasks_queue))) {
 			if (!blocking) {
 				/* Return immediately if the command is non blocking. */
-				if (pthread_mutex_unlock(&(pool->free_tasks_mutex))) {
-					perror("pthread_mutex_unlock: ");
-					return -1;
-				}
+				threadpool_check("pthread_mutex_unlock", pthread_mutex_unlock(&(pool->free_tasks_mutex)));
 
 				return 1;
 			}
@@ -899,10 +817,7 @@ me at: heber.tomer@gmail.com
 			threadpool_check("pthread_cond_wait", pthread_cond_wait(&(pool->tasks_done_cond),&(pool->free_tasks_mutex)));
 		}
 
-		if (pthread_mutex_unlock(&(pool->free_tasks_mutex))) {
-			perror("pthread_mutex_unlock: ");
-			return -1;
-		}
+		threadpool_check("pthread_mutex_unlock", pthread_mutex_unlock(&(pool->free_tasks_mutex)));
 
 		return 0;
 	}
