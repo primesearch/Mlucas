@@ -295,62 +295,68 @@ for(int k=1; k <= khi; k++)	/* Do n/(radix(1)*nwt) outer loop executions...	*/
 
 	#elif defined(USE_SSE2)
 
-	  if(incr) {	// Have no specialized HIACC carry macro in ARM_V8_SIMD, so use 0-or-not-ness of incr
-						// in lieu of (USE_SHORT_CY_CHAIN < USE_SHORT_CY_CHAIN_MAX) is for ARMv8
-						// to divert non-AVX512 builds to 'else' clause of if() in HIACC mode.
-		/*** wt_re,wi_re,wt_im,wi_im inits. Cf. radix16_main_carry_loop.h for scalar-macro prototyping of this: ***/
-		uint32 k0,k1,k2,k3, nwtml;
-		l = j & (nwt-1);	nwtml = nwt-l;
-		n_minus_sil   = n-si[l  ];
-		n_minus_silp1 = n-si[l+1];
-		sinwt   = si[nwtml  ];
-		sinwtm1 = si[nwtml-1];
-		wtl     = wt0[    l  ];
-		wtn     = wt0[nwtml  ]*scale;
-		wtlp1   = wt0[    l+1];
-		wtnm1   = wt0[nwtml-1]*scale;
-
-		ctmp = (struct complex *)half_arr + 24;	// ptr to local storage for the doubled wtl,wtn terms:
-		// (j)-data occupy the 8 xmm-sized slots above the 16 used by fixed auxiliary-data, and overwrite these inits:
-		ctmp->re = ctmp->im = wtl;		ctmp += 2;
-		ctmp->re = ctmp->im = wtn;		ctmp += 2;
-		ctmp->re = ctmp->im = wtlp1;	ctmp += 2;
-		ctmp->re = ctmp->im = wtnm1;
-
-		l = (j+2) & (nwt-1);	nwtml = nwt-l;
-		k0 = n-si[l  ];
-		k1 = n-si[l+1];
-		k2 = si[nwtml  ];
-		k3 = si[nwtml-1];
-		wtl     = wt0[    l  ];
-		wtn     = wt0[nwtml  ]*scale;
-		wtlp1   = wt0[    l+1];
-		wtnm1   = wt0[nwtml-1]*scale;
-
-		ctmp = (struct complex *)half_arr + 32;	// (j+2) data start at ctmp + 8
-		ctmp->re = ctmp->im = wtl;		ctmp += 2;
-		ctmp->re = ctmp->im = wtn;		ctmp += 2;
-		ctmp->re = ctmp->im = wtlp1;	ctmp += 2;
-		ctmp->re = ctmp->im = wtnm1;
-
-		add1 = &wt1[col  ];	/* Don't use add0 here, to avoid need to reload main-array address */
-		add2 = &wt1[co2-1];
-		add3 = &wt1[co3-1];
-
-		// Since use wt1-array in the wtsinit macro, need to fiddle this here:
-		co2 = co3;	// For all data but the first set in each j-block, co2=co3. Thus, after the first block of data is done
-					// (and only then: for all subsequent blocks it's superfluous), this assignment decrements co2 by radix(1).
-		// *But*: since the init macro does an on-the-fly version of this between j,j+2 portions, external code co2=co3 must come *after* both ctmp-data octets are inited.
-		SSE2_cmplx_carry_fast_wtsinit(add1,add2,add3, bjmodn, half_arr,sign_mask, n_minus_sil,n_minus_silp1,sinwt,sinwtm1, k0,k1,k2,k3, sse_bw,sse_n)
-
+	  if(incr) {	// LOACC: chained DWT weights. No HIACC carry macro exists for ARMv8, so ARMv8 also comes here in HIACC mode,
+				// with a short re-seed interval. incr = #carry-macro calls between re-seeds of the chained weights; divides RADIX>>2.
+		uint32 k0,k1,k2,k3, nwtml, ii,loop;
+		int co2save = co2;
 		i = (!j);
 		addr = &prp_mult;
 		tm1 = s1p00r; tmp = cy; tm2 = cy + 1; itmp = bjmodn;
-		for(l = 0; l < RADIX>>2; l++) {
-			// Each SSE2 LOACC carry macro call also processes 4 prefetches of main-array data
-			add0 = a + j1 + pfetch_dist + poff[l];	// poff[] = p0,4,8,...
-			SSE2_cmplx_carry_fast_errcheck(tm1,tmp,tm2,itmp,half_arr,i,sign_mask,sse_bw,sse_n,sse_sw, add0,p01,p02,p03, addr);
-			tm1 += 8; tmp += 2; tm2 += 2; itmp += 4; i = 0;
+		for(loop = 0; loop < RADIX>>2; loop += incr)
+		{
+			ii = loop << 2;	// Reflects 4 independent carry chains being done in each SSE2_cmplx_carry_fast_errcheck call
+			/*** wt_re,wi_re,wt_im,wi_im inits. Cf. radix16_main_carry_loop.h for scalar-macro prototyping of this: ***/
+			l = j & (nwt-1);	nwtml = nwt-l;
+			n_minus_sil   = n-si[l  ];
+			n_minus_silp1 = n-si[l+1];
+			sinwt   = si[nwtml  ];
+			sinwtm1 = si[nwtml-1];
+			wtl     = wt0[    l  ];
+			wtn     = wt0[nwtml  ]*scale;
+			wtlp1   = wt0[    l+1];
+			wtnm1   = wt0[nwtml-1]*scale;
+
+			co2 = co2save;	// Need this for all wts-inits beyond the initial set, due to the co2 = co3 preceding the wtsinit macro below
+			ctmp = (struct complex *)half_arr + 24;	// ptr to local storage for the doubled wtl,wtn terms:
+			// (j)-data occupy the 8 xmm-sized slots above the 16 used by fixed auxiliary-data, and overwrite these inits:
+			ctmp->re = ctmp->im = wtl;		ctmp += 2;
+			ctmp->re = ctmp->im = wtn;		ctmp += 2;
+			ctmp->re = ctmp->im = wtlp1;	ctmp += 2;
+			ctmp->re = ctmp->im = wtnm1;
+
+			l = (j+2) & (nwt-1);	nwtml = nwt-l;
+			k0 = n-si[l  ];
+			k1 = n-si[l+1];
+			k2 = si[nwtml  ];
+			k3 = si[nwtml-1];
+			wtl     = wt0[    l  ];
+			wtn     = wt0[nwtml  ]*scale;
+			wtlp1   = wt0[    l+1];
+			wtnm1   = wt0[nwtml-1]*scale;
+
+			ctmp = (struct complex *)half_arr + 32;	// (j+2) data start at ctmp + 8
+			ctmp->re = ctmp->im = wtl;		ctmp += 2;
+			ctmp->re = ctmp->im = wtn;		ctmp += 2;
+			ctmp->re = ctmp->im = wtlp1;	ctmp += 2;
+			ctmp->re = ctmp->im = wtnm1;
+
+			add1 = &wt1[col  +(int)ii];	/* Don't use add0 here, to avoid need to reload main-array address */
+			add2 = &wt1[co2-1-(int)ii];
+			add3 = &wt1[co3-1-(int)ii];
+
+			// Since use wt1-array in the wtsinit macro, need to fiddle this here:
+			co2 = co3;	// For all data but the first set in each j-block, co2=co3. Thus, after the first block of data is done
+						// (and only then: for all subsequent blocks it's superfluous), this assignment decrements co2 by radix(1).
+			// *But*: since the init macro does an on-the-fly version of this between j,j+2 portions, external code co2=co3 must come *after* both ctmp-data octets are inited.
+			add0 = (double*)(bjmodn+ii);
+			SSE2_cmplx_carry_fast_wtsinit(add1,add2,add3, add0, half_arr,sign_mask, n_minus_sil,n_minus_silp1,sinwt,sinwtm1, k0,k1,k2,k3, sse_bw,sse_n)
+
+			for(l = loop; l < loop+incr; l++) {
+				// Each SSE2 LOACC carry macro call also processes 4 prefetches of main-array data
+				add0 = a + j1 + pfetch_dist + poff[l];	// poff[] = p0,4,8,...
+				SSE2_cmplx_carry_fast_errcheck(tm1,tmp,tm2,itmp,half_arr,i,sign_mask,sse_bw,sse_n,sse_sw, add0,p01,p02,p03, addr);
+				tm1 += 8; tmp += 2; tm2 += 2; itmp += 4; i = 0;
+			}
 		}
 
 	  } else {	// HiACC:
