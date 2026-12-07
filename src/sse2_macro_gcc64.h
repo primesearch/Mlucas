@@ -1297,9 +1297,10 @@
 	to local length-8 array array containing the double* index-offsets, and do the output-address
 	pointer arithmetic inside the macro:
 
-	ASSUMES: (vec_dbl)ISRT2 has been loaded into SIMD register v29 via preceding call to SSE2_RADIX8_DIF_0TWIDDLE.
+	Loads (vec_dbl)ISRT2 into v29 from Xisrt2 itself: a value left in v29 by an earlier asm statement, such as
+	SSE2_RADIX8_DIF_0TWIDDLE, does not survive the compiler code between the two statements.
 	*/
-	#define SSE2_RADIX8_DIF_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xoff, Xtwid_ptrs, Xtwo)\
+	#define SSE2_RADIX8_DIF_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xoff, Xtwid_ptrs, Xisrt2,Xtwo)\
 	{\
 	__asm__ volatile (\
 	/* Compute input addresses: x0 = base-address in0; i1 is base byte-offset, no need to lshift it prior to add: */\
@@ -1309,6 +1310,7 @@
 		"add	x1,x0,x7			\n\t	add	x5,x4,x7			\n\t"/* x[1,5] = in0 + i1,5 */\
 		"add	x2,x0,x7,lsl #1		\n\t	add	x6,x4,x7,lsl #1		\n\t"/* x[2,6] = in0 + i2,6 */\
 		"add	x3,x2,x7			\n\t	add	x7,x6,x7			\n\t"/* x[3,7] = in0 + i3,7 */\
+		"ldr	x10,%[isrt2]		\n\t	ld1r	{v29.2d},[x10]	\n\t"/* Load isrt2 here: v29 does not survive between asm statements */\
 		"ldp	x10,x11,[x8]		\n\t	ldp	x12,x13,[x8,#0x30]	\n\t"/* [c1,s1],[c4,s4]-pointers */\
 		"									ld1r	{v16.2d},[x12]	\n\t"\
 		"									ld1r	{v17.2d},[x13]	\n\t"\
@@ -1398,6 +1400,7 @@
 		Comment: Dunno why SSE2 version of this macro had target argnames [c,s{1-7}] BRed, since not BRing them allows DIT
 	sincos index-ordering to be used, but in any event undo that arglist-BRing in this ARM implementation of the macro code's: */\
 		 ,[twid_ptrs] "m" (Xtwid_ptrs)\
+		 ,[isrt2] "m" (Xisrt2)\
 		 ,[two] "m" (Xtwo)/* Only used in x86/FMA implementations of this macro */\
 		: "cc","memory","x0","x1","x2","x3","x4","x5","x6","x7","x8","x10","x11","x12","x13",\
 		"v0","v1","v2","v3","v4","v5","v6","v7","v8","v9","v10","v11","v12","v13","v14","v15","v16","v17","v18","v19","v20","v21","v22","v23","v29"	/* Clobbered registers */\
@@ -1422,9 +1425,10 @@
 	O-addresses are BRed, i.e. what were formerly pointers [o0-7] are now computed as
 		out0 + {0,o_off[4,2,6,1,5,3,7]} .
 
-	ASSUMES: (vec_dbl)ISRT2 has been loaded into SIMD register v29 via preceding call to SSE2_RADIX8_DIT_0TWIDDLE_OOP.
+	Loads (vec_dbl)ISRT2 into v29 from Xisrt2 itself: a value left in v29 by an earlier asm statement, such as
+	SSE2_RADIX8_DIT_0TWIDDLE_OOP, does not survive the compiler code between the two statements.
 	*/
-	#define SSE2_RADIX8_DIT_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xo_off, Xtwid_ptrs, Xtwo)\
+	#define SSE2_RADIX8_DIT_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xo_off, Xtwid_ptrs, Xisrt2,Xtwo)\
 	{\
 	__asm__ volatile (\
 	/* Compute input addresses: x0 = base-address in0; i1 is base byte-offset, no need to lshift it prior to add: */\
@@ -1434,6 +1438,7 @@
 		"add	x1,x0,x7			\n\t	add	x5,x4,x7			\n\t"/* x[1,5] = in0 + i1,5 */\
 		"add	x2,x0,x7,lsl #1		\n\t	add	x6,x4,x7,lsl #1		\n\t"/* x[2,6] = in0 + i2,6 */\
 		"add	x3,x2,x7			\n\t	add	x7,x6,x7			\n\t"/* x[3,7] = in0 + i3,7 */\
+		"ldr	x10,%[isrt2]		\n\t	ld1r	{v29.2d},[x10]	\n\t"/* Load isrt2 here: v29 does not survive between asm statements */\
 		"ldp	x10,x11,[x8]		\n\t	ldp	x12,x13,[x8,#0x30]	\n\t"/* [c1,s1],[c4,s4]-pointers */\
 		"									ld1r	{v16.2d},[x12]	\n\t"\
 		"									ld1r	{v17.2d},[x13]	\n\t"\
@@ -1517,6 +1522,7 @@
 		 ,[out0] "m" (Xout0)\
 		 ,[o_off] "m" (Xo_off)/* O-address pointer-stride */\
 		 ,[twid_ptrs] "m" (Xtwid_ptrs)\
+		 ,[isrt2] "m" (Xisrt2)\
 		 ,[two] "m" (Xtwo)/* Only used in FMA implementations of this macro */\
 		: "cc","memory","x0","x1","x2","x3","x4","x5","x6","x7","x8","x10","x11","x12","x13",\
 		"v0","v1","v2","v3","v4","v5","v6","v7","v8","v9","v10","v11","v12","v13","v14","v15","v16","v17","v18","v19","v20","v21","v22","v23","v29"	/* Clobbered registers */\
@@ -3451,7 +3457,7 @@ Use x0-7 for I-addresses, x8-15 for O-addresses - by the time we need x15 for ou
 	//
 	// [rsi] (and if needed rdi) points to sine components of each sincos pair, which is not really a pair here in terms of relative addressing.
 	//
-	#define SSE2_RADIX8_DIF_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xoff, Xtwid_ptrs, Xtwo)\
+	#define SSE2_RADIX8_DIF_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xoff, Xtwid_ptrs, Xisrt2,Xtwo)\
 	{\
 	__asm__ volatile (\
 		"xorq	%%r8,%%r8	\n\t	leaq	%c[i1](%%r8),%%r8	\n\t"/* movq|movslq of literal %c[i1] both segfaulted, workaround via LEA */\
@@ -3757,7 +3763,7 @@ Use x0-7 for I-addresses, x8-15 for O-addresses - by the time we need x15 for ou
 
 	// AVX2 Opcount: 84 vec MEM [30 implicit], 31 ADD/SUB, 50 MUL, 36 FMA, i.e. trade 36 ADD+MUL for 36 FMA (plus one more ADD to generate SQRT2 from ISRT2).
 	//*** Dec 2020: For guide to updated reduced-#arg IO address computation, cf. the SSE2 version of this macro. ***
-	#define SSE2_RADIX8_DIT_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xo_off, Xtwid_ptrs, Xtwo)\
+	#define SSE2_RADIX8_DIT_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xo_off, Xtwid_ptrs, Xisrt2,Xtwo)\
 	{\
 	__asm__ volatile (\
 	/* i1 is base byte-offset, no need to lshift it prior to add: */\
@@ -8774,7 +8780,7 @@ Use x0-7 for I-addresses, x8-15 for O-addresses - by the time we need x15 for ou
 	//
 	// [rsi] (and if needed rdi) points to sine components of each sincos pair, which is not really a pair here in terms of relative addressing.
 	//
-	#define SSE2_RADIX8_DIF_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xoff, Xtwid_ptrs, Xtwo)\
+	#define SSE2_RADIX8_DIF_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xoff, Xtwid_ptrs, Xisrt2,Xtwo)\
 	{\
 	__asm__ volatile (\
 		"xorq	%%r8,%%r8	\n\t	leaq	%c[i1](%%r8),%%r8	\n\t"/* movq|movslq of literal %c[i1] both segfaulted, workaround via LEA */\
@@ -9081,7 +9087,7 @@ Use x0-7 for I-addresses, x8-15 for O-addresses - by the time we need x15 for ou
 
 	// AVX2 Opcount: 84 vec MEM [30 implicit], 31 ADD/SUB, 50 MUL, 36 FMA, i.e. trade 36 ADD+MUL for 36 FMA (plus one more ADD to generate SQRT2 from ISRT2).
 	//*** Dec 2020: For guide to updated reduced-#arg IO address computation, cf. the SSE2 version of this macro. ***
-	#define SSE2_RADIX8_DIT_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xo_off, Xtwid_ptrs, Xtwo)\
+	#define SSE2_RADIX8_DIT_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xo_off, Xtwid_ptrs, Xisrt2,Xtwo)\
 	{\
 	__asm__ volatile (\
 	/* i1 is base byte-offset, no need to lshift it prior to add: */\
@@ -10797,7 +10803,7 @@ Use x0-7 for I-addresses, x8-15 for O-addresses - by the time we need x15 for ou
 
 	// AVX analog of dft_macro.h::RADIX_08_DIF_TWIDDLE_OOP - Result of adding separate I/O addressing to
 	// radix8_dif_dit_pass_gcc64.h::SSE2_RADIX8_DIF_TWIDDLE:
-	#define SSE2_RADIX8_DIF_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xoff, Xtwid_ptrs, Xtwo)\
+	#define SSE2_RADIX8_DIF_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xoff, Xtwid_ptrs, Xisrt2,Xtwo)\
 	{\
 	__asm__ volatile (\
 	/* i1 is base byte-offset, no need to lshift it prior to add: */\
@@ -11194,7 +11200,7 @@ Use x0-7 for I-addresses, x8-15 for O-addresses - by the time we need x15 for ou
 	}
 
 	// AVX Opcount: 84 vec MEM [30 implicit], 66 ADD/SUB, 50 MUL.
-	#define SSE2_RADIX8_DIT_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xo_off, Xtwid_ptrs, Xtwo)\
+	#define SSE2_RADIX8_DIT_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xo_off, Xtwid_ptrs, Xisrt2,Xtwo)\
 	{\
 	__asm__ volatile (\
 	/* i1 is base byte-offset, no need to lshift it prior to add: */\
@@ -19302,7 +19308,7 @@ Use x0-7 for I-addresses, x8-15 for O-addresses - by the time we need x15 for ou
 	to local length-8 array array containing the double* index-offsets, and do the output-address
 	pointer arithmetic inside the macro:
 	*/
-	#define SSE2_RADIX8_DIF_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xoff, Xtwid_ptrs, Xtwo)\
+	#define SSE2_RADIX8_DIF_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xoff, Xtwid_ptrs, Xisrt2,Xtwo)\
 	{\
 	__asm__ volatile (\
 	/* i1 is base byte-offset, no need to lshift it prior to add: */\
@@ -19484,7 +19490,7 @@ Use x0-7 for I-addresses, x8-15 for O-addresses - by the time we need x15 for ou
 	O-addresses are BRed, i.e. what were formerly pointers [o0-7] are now computed as
 		out0 + {0,o_off[4,2,6,1,5,3,7]} .
 	*/
-	#define SSE2_RADIX8_DIT_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xo_off, Xtwid_ptrs, Xtwo)\
+	#define SSE2_RADIX8_DIT_TWIDDLE_OOP(Xin0,Xi1, Xout0,Xo_off, Xtwid_ptrs, Xisrt2,Xtwo)\
 	{\
 	__asm__ volatile (\
 	/* i1 is base byte-offset, no need to lshift it prior to add: */\
