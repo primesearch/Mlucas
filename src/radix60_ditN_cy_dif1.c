@@ -218,7 +218,8 @@ int radix60_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[],
 	const int incr_long[] = {15}, incr_med[] = {8,7}, incr_short[] = {5,5,5};
   // Have no specialized HIACC carry macro in USE_AVX512 and ARMv8 SIMD, use nonzero incr-value to differenetiate vs AVX/AVX2:
   #if defined(USE_AVX512) || defined(USE_ARM_V8_SIMD)
-	const int incr_hiacc[] = {3,3,3,3,3};	// Don't actually use the elements in AVX-512 mode; values are for ARMv8
+	const int incr_hiacc[] = {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};	// Don't actually use the elements in AVX-512 mode; values are for ARMv8,
+															// which re-seeds every call in HIACC mode: every 3 calls was not enough near pmax (#410)
   #else
 	const int incr_hiacc[] = {0};
   #endif
@@ -2624,7 +2625,8 @@ void radix60_dit_pass1(double a[], int n)
 		const int incr_long[] = {15}, incr_med[] = {8,7}, incr_short[] = {5,5,5};
 	  // Have no specialized HIACC carry macro in USE_AVX512 and ARMv8 SIMD, use nonzero incr-value to differenetiate vs AVX/AVX2:
 	  #if defined(USE_AVX512) || defined(USE_ARM_V8_SIMD)
-		const int incr_hiacc[] = {3,3,3,3,3};	// Don't actually use the elements in AVX-512 mode; values are for ARMv8
+		const int incr_hiacc[] = {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};	// Don't actually use the elements in AVX-512 mode; values are for ARMv8,
+															// which re-seeds every call in HIACC mode: every 3 calls was not enough near pmax (#410)
 	  #else
 		const int incr_hiacc[] = {0};
 	  #endif
