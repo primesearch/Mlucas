@@ -172,7 +172,7 @@ for(int k=1; k <= khi; k++)	/* Do n/(radix(1)*nwt) outer loop executions...	*/
 			SSE2_RADIX8_DIT_TWIDDLE_OOP(
 				tm1,OFF1,
 				tm2,dit_o_ptr_stride,
-				twid_ptrs, two
+				twid_ptrs, isrt2,two
 			);
 		}
 	#endif	// 1/0?
@@ -913,7 +913,7 @@ as are the index offsets of each sets of complex outputs in the A-array: [jt,jp]
 			SSE2_RADIX8_DIF_TWIDDLE_OOP(
 				tm1,OFF1,
 				add0,ui32_ptr,
-				twid_ptrs, two
+				twid_ptrs, isrt2,two
 			);
 		}
 
