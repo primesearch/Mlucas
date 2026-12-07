@@ -2417,12 +2417,11 @@ READ_RESTART_FILE:
 		/* MSVC/.NET incorrectly output these when using uint64 and %20" PRIu64 " format, so cast to double and print: */
 		fprintf(stderr, "Res mod 2^35 - 1 = %20.0f\n",(double)Res35m1);
 		fprintf(stderr, "Res mod 2^36 - 1 = %20.0f\n",(double)Res36m1);
-		/* If they are provided, check the Selfridge-Hurwitz residues: */
+		/* If they are provided, check the Selfridge-Hurwitz residues. A mismatch of any of them fails the test,
+		so a later match must not clear resFlag: */
 		if(sh0) {
 			if(*sh0 != 0) {
-				if (Res64 == *sh0)
-					resFlag = 0;
-				else {
+				if (Res64 != *sh0) {
 					resFlag = 1;	/* False */
 					fprintf(stderr, "  ***   Res64 Error   ***\n");
 					fprintf(stderr, " current   = %20.0f\n", (double)Res64);
@@ -2433,9 +2432,7 @@ READ_RESTART_FILE:
 		}
 		if(sh1) {
 			if(*sh1 != 0) {
-				if (Res35m1 == *sh1)
-					resFlag = 0;
-				else {
+				if (Res35m1 != *sh1) {
 					resFlag = 1;	/* False */
 					fprintf(stderr, "  ***   Res35m1 Error   ***\n");
 					fprintf(stderr, " current   = %20.0f\n", (double)Res35m1);
@@ -2446,9 +2443,7 @@ READ_RESTART_FILE:
 		}
 		if(sh2) {
 			if(*sh2 != 0) {
-				if (Res36m1 == *sh2)
-					resFlag = 0;
-				else {
+				if (Res36m1 != *sh2) {
 					resFlag = 1;	/* False */
 					fprintf(stderr, "  ***   Res36m1 Error   ***\n");
 					fprintf(stderr, " current   = %20.0f\n", (double)Res36m1);
