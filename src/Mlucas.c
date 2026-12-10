@@ -116,6 +116,7 @@ char PSTRING[STR_MAX_LEN+1];	// Modulus being used in string form, e.g. "M110916
 const int hex_chars[16] = {'0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F'};
 char cbuf[STR_MAX_LEN*3], g_cstr[STR_MAX_LEN];
 char g_in_line[STR_MAX_LEN];
+char CURR_WORKLINE[STR_MAX_LEN] = "";	// The worktodo line the current assignment was read from - see curr_workline_in_workfile()
 char *char_addr;
 
 FILE *fp = 0x0, *fq = 0x0;	// Our convention is to always set these = 0x0 on fclose, so nullity correlates with "no open file attached"
@@ -590,6 +591,7 @@ with the default #threads = 1 and affinity set to logical core 0, unless user ov
 			exit(0);
 		}
 		fprintf(stderr," %s entry: %s\n",WORKFILE,g_in_line);
+		strncpy(CURR_WORKLINE, g_in_line, sizeof(CURR_WORKLINE)-1);	CURR_WORKLINE[sizeof(CURR_WORKLINE)-1] = '\0';
 		/* Skip any whitespace at beginning of the line: */
 		char_addr = g_in_line;
 		while(isspace((unsigned char)*char_addr)) {
@@ -2922,6 +2924,7 @@ GET_NEXT_ASSIGNMENT:
 		the result has already been written to the results file and must never be lost to a mangled workfile. */
 		i = 0;	// This counter tells how many assignment lines remain in worktodo after the completed one is removed
 		curr_assignment_found = FALSE;
+		const int curr_line_present = curr_workline_in_workfile();	// Prefer the exact line the run was started from
 		while(fgets(g_in_line, sizeof(g_in_line), fp)) {
 			// v20.1.1: An eligible assignment line has an alphabetic 1st non-WS char:
 			char_addr = g_in_line;	j = 0;
@@ -2938,7 +2941,7 @@ GET_NEXT_ASSIGNMENT:
 			// not match is an unrelated (e.g. user-inserted) assignment - preserve it - and so is one of a different kind (PRP, LL,
 			// p-1) for the same exponent. When the just-completed run is the p-1 half of a PRP or LL assignment being split in
 			// two (split_curr_assignment), the line to find is still the PRP or LL one, whose edited copy is in g_cstr:
-			if(!workline_is_current_assignment(g_in_line, split_curr_assignment ? workline_test_type(g_cstr) : (int)TEST_TYPE)) {
+			if(!workline_is_completed_assignment(g_in_line, split_curr_assignment ? workline_test_type(g_cstr) : (int)TEST_TYPE, curr_line_present)) {
 				fputs(g_in_line, fq);	++i;
 				continue;
 			}
@@ -6216,6 +6219,46 @@ int	workline_test_type(const char *line)
 
 /*********************/
 
+/* The worktodo line the current assignment was read from, verbatim, so the end-of-assignment code can find that
+exact line again. Matching on exponent and kind alone (workline_is_current_assignment) is not enough: a line the user
+inserted above it while it ran, with the same exponent and kind but a different assignment ID - a reassignment, or a
+PRPDC, which also parses as PRP - would be credited with the result and removed, and the line actually run would be
+left to run again. CURR_WORKLINE (declared at the top of this file) is empty when the assignment did not come from the
+workfile. */
+
+// Do two workfile lines hold the same text, ignoring trailing whitespace (CR, LF, a missing final newline)?
+static int worklines_equal(const char *a, const char *b)
+{
+	size_t la = strlen(a), lb = strlen(b);
+	while(la && isspace((unsigned char)a[la-1])) { --la; }
+	while(lb && isspace((unsigned char)b[lb-1])) { --lb; }
+	return (la == lb && la > 0 && !memcmp(a, b, la));
+}
+
+/* Does the workfile still hold CURR_WORKLINE verbatim? If so, the end-of-assignment code matches that line and no other;
+if not (the user edited the running line itself, or there is no workfile line), it falls back to the exponent-and-kind
+match. Uses its own line buffer, since callers keep theirs in g_in_line. */
+int	curr_workline_in_workfile(void)
+{
+	char line[STR_MAX_LEN];
+	int found = FALSE;
+	FILE *fptr;
+	if(!CURR_WORKLINE[0] || (fptr = mlucas_fopen(WORKFILE,"r")) == 0x0)
+		return FALSE;
+	while(!found && fgets(line, sizeof(line), fptr)) {
+		found = worklines_equal(line, CURR_WORKLINE);
+	}
+	fclose(fptr);
+	return found;
+}
+
+/* The end-of-assignment matcher: the verbatim line when the workfile still holds it (exact_present, from
+curr_workline_in_workfile()), else workline_is_current_assignment(): */
+int	workline_is_completed_assignment(const char *line, int test_type, int exact_present)
+{
+	return exact_present ? worklines_equal(line, CURR_WORKLINE) : workline_is_current_assignment(line, test_type);
+}
+
 /* Does workfile line 'line' hold the assignment which has just been completed, i.e. the one whose exponent is ESTRING
 (the Mersenne exponent p, or for a Fermat number the index m) and whose kind is 'test_type'? The match is on the exponent
 *field* of the assignment, not on a substring of the line: a 32-hex Primenet assignment ID, a longer exponent, a TF-depth
@@ -6412,11 +6455,12 @@ void generate_JSON_report(
 	// user edited it away mid-run), proceed with an empty AID rather than aborting: the result MUST be reported
 	// to the results file regardless of the workfile's state, else a months-long computation would be lost.
 	char_addr = 0x0;
+	const int curr_line_present = curr_workline_in_workfile();	// Prefer the exact line the run was started from
 	if((fp = mlucas_fopen(WORKFILE, "r")) != 0x0) {
 		// v20.1.1: consider only lines whose leading non-WS char is alphabetic; find the one matching the exponent:
 		while(fgets(g_in_line, sizeof(g_in_line), fp) != 0x0) {
 			char_addr = g_in_line; while(isspace((unsigned char)*char_addr)) { ++char_addr; }
-			if(workline_is_current_assignment(g_in_line, TEST_TYPE))
+			if(workline_is_completed_assignment(g_in_line, TEST_TYPE, curr_line_present))
 				break;	// Found the just-completed assignment
 			char_addr = 0x0;	// Not a match - keep looking (char_addr stays 0x0 if we exit the loop empty-handed)
 		}
