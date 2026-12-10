@@ -1615,6 +1615,10 @@ void radix208_dif_pass1(double a[], int n)
 	*/
 	/*...gather the needed data (208 64-bit complex) and do 16 radix-13 transforms...*/
 		tptr = t;
+		// Each iteration of this loop is a full radix-13 DFT, so there is nothing for the loop
+		// vectorizer to gain here - and clang 14 through 20 miscompile it on an AVX-512 build,
+		// giving wrong residues for radix sets with this leading radix. See platform.h.
+		CLANG_NO_LOOP_VECTORIZE
 		for(l = 0; l < 16; l++) {
 			iptr = dif_pcshft + dif_ncshft[l];
 			// Hi-part of p-offset indices:
