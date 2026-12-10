@@ -2134,8 +2134,8 @@ void radix992_dif_pass1(double a[], int n)
 	{
 		// v21: these arms were dead code - the SIMD symbols are #undef'd at the top of this file, so a SIMD
 		// build fell through to the scalar 'j1 = j' and read/wrote the interleaved array as if it were
-		// scalar-laid-out (and there was no USE_AVX512 arm at all). RADIX992_J1 keys off RE_IM_STRIDE, which
-		// the #undefs do not touch, and adds the missing AVX-512 (br16) case:
+		// scalar-laid-out (the USE_AVX512 arm that #211 added was just as dead). RADIX992_J1 keys off RE_IM_STRIDE, which
+		// the #undefs do not touch, and covers the AVX-512 (br16) case:
 		j1 = RADIX992_J1(j);
 		j1 =j1 + ( (j1>> DAT_BITS) << PAD_BITS );	/* padded-array fetch index is here */
 		//j2 = j1+RE_IM_STRIDE;
@@ -2580,8 +2580,8 @@ void radix992_dit_pass1(double a[], int n)
 	{
 		// v21: these arms were dead code - the SIMD symbols are #undef'd at the top of this file, so a SIMD
 		// build fell through to the scalar 'j1 = j' and read/wrote the interleaved array as if it were
-		// scalar-laid-out (and there was no USE_AVX512 arm at all). RADIX992_J1 keys off RE_IM_STRIDE, which
-		// the #undefs do not touch, and adds the missing AVX-512 (br16) case:
+		// scalar-laid-out (the USE_AVX512 arm that #211 added was just as dead). RADIX992_J1 keys off RE_IM_STRIDE, which
+		// the #undefs do not touch, and covers the AVX-512 (br16) case:
 		j1 = RADIX992_J1(j);
 		j1 =j1 + ( (j1>> DAT_BITS) << PAD_BITS );	/* padded-array fetch index is here */
 		//j2 = j1+RE_IM_STRIDE;
