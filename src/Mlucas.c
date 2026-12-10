@@ -1611,12 +1611,18 @@ READ_RESTART_FILE:
 				s1 = sum64(b_uint64_ptr, n); s2 = s3 = s1;	// Init triply-redundant checksum of G-checkproduct
 			}
 		  }
-			ASSERT(ilo > 0,"Require ilo > 0!");
-			ihi = ilo+ITERS_BETWEEN_CHECKPOINTS;
-			/* If for some reason last checkpoint was at a non-multiple of ITERS_BETWEEN_CHECKPOINTS, round down: */
-			ihi-= ihi%ITERS_BETWEEN_CHECKPOINTS;
-			// Will check below: if ihi > maxiter, will reset == maxiter
-			restart = TRUE;
+			if(ilo == 0) {	// Holds no completed iterations - written by an interrupt that arrived before the first one finished.
+				// Formerly an assertion, which every relaunch then hit again. Nothing is lost by starting over:
+				snprintf(cbuf,sizeof(cbuf), "INFO: restart file %s holds no completed iterations ... starting run from scratch.\n",g_cstr);
+				mlucas_fprint(cbuf,1);
+				restart = FALSE;
+			} else {
+				ihi = ilo+ITERS_BETWEEN_CHECKPOINTS;
+				/* If for some reason last checkpoint was at a non-multiple of ITERS_BETWEEN_CHECKPOINTS, round down: */
+				ihi-= ihi%ITERS_BETWEEN_CHECKPOINTS;
+				// Will check below: if ihi > maxiter, will reset == maxiter
+				restart = TRUE;
+			}
 			/*** already closed restart file ***/
 		}
 		else /* if(!fp) */
@@ -2112,6 +2118,14 @@ READ_RESTART_FILE:
 		// 'if(ierr == ERR_INTERRUPT) exit(0);' after the savefile has been safely written and fclosed).
 		if(ierr == ERR_INTERRUPT) {
 			ihi = ROE_ITER;	// Last-iteration-completed-before-interrupt saved here; savefile is written for this iter
+			// The handlers are installed once per process, so a signal can arrive before the first iteration of a later
+			// assignment (or of a restart from scratch) completes. There is nothing to save then; a savefile at iteration 0
+			// would only make the relaunch start over, so leave any existing one alone and exit:
+			if(ihi == 0) {
+				snprintf(cbuf,sizeof(cbuf),"Received signal %d before the first iteration completed: no savefile to write, exiting.\n",(int)MLUCAS_INTERRUPT_SIGNO);
+				mlucas_fprint(cbuf,1);
+				exit(0);
+			}
 			// Report the signal safely here on the main thread (the async handler only recorded the number):
 			const char *signame;
 			switch(MLUCAS_INTERRUPT_SIGNO) {
