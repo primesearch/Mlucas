@@ -1654,9 +1654,9 @@ Deliberately expands to nothing for non-clang compilers and for clang < 3.5, whi
 "#pragma clang loop": both warn on an unrecognized pragma under -Wall, which every Mlucas build uses. */
 #if defined(__clang__) && (defined(__apple_build_version__) || __clang_major__ < 21) \
 	&& (__clang_major__ > 3 || (__clang_major__ == 3 && __clang_minor__ >= 5))	// clang loop pragmas arrived in 3.5
-	#define NO_LOOP_VECTORIZE	_Pragma("clang loop vectorize(disable)")
+	#define CLANG_NO_LOOP_VECTORIZE	_Pragma("clang loop vectorize(disable)")
 #else
-	#define NO_LOOP_VECTORIZE
+	#define CLANG_NO_LOOP_VECTORIZE
 #endif
 
 // In case OS_BITS not yet def'd:
