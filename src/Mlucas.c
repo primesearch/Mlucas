@@ -1941,8 +1941,13 @@ READ_RESTART_FILE:
 				ierr = func_mod_square  (c, (int*)arrtmp, n, i,i+1,      4ull + (uint64)mode_flag, p, scrnFlag, &tdif2, FALSE, 0x0);
 				if(ierr) {
 					if(ierr == ERR_INTERRUPT) {
-						fprintf(stderr,"Caught interrupt in fFFT(c) step.\n");
-						break;
+						/* v21: Breaking out here left a[] unconvertible for the interrupt savefile, which then asserted on non-integer
+						data ("Input float-residue elements must have 0 fractional part!") in every subinterval, the last included.
+						Exit without a savefile instead, as for an interrupt in the check itself: the relaunch resumes from the last
+						checkpoint, which is what the assertion left behind as well. */
+						snprintf(cbuf,sizeof(cbuf),"Received signal %d during a Gerbicz-checkproduct update at iteration %u: exiting without a savefile; the relaunch resumes from iteration %u.\n",(int)MLUCAS_INTERRUPT_SIGNO,i,ilo);
+						mlucas_fprint(cbuf,1);
+						exit(0);
 					} else {
 						snprintf(cbuf,sizeof(cbuf),"Unhandled Error of type[%u] = %s in fFFT(c) step - please send e-mail to ewmayer@aol.com with copy of the p*.stat file attached. Proceeding to next assignment...\n",ierr,returnMlucasErrCode(ierr));
 						mlucas_fprint(cbuf,0); ASSERT(0,cbuf);
@@ -1972,7 +1977,13 @@ READ_RESTART_FILE:
 				if(ierr) {
 					if(ierr == ERR_INTERRUPT) {
 						fprintf(stderr,"Caught interrupt in FFT(b)*FFT(c) step.\n");
-						break;
+						// v21: In the interval's last subinterval func_mod_square has completed the multiply and left a[] and b[] in
+						// integer form, so the interrupt savefile is good. In any earlier one a[] is still in partial-FFT form, as
+						// in the fFFT(c) step above, so exit without a savefile as that step does:
+						if(last_sub) break;
+						snprintf(cbuf,sizeof(cbuf),"Received signal %d during a Gerbicz-checkproduct update at iteration %u: exiting without a savefile; the relaunch resumes from iteration %u.\n",(int)MLUCAS_INTERRUPT_SIGNO,i,ilo);
+						mlucas_fprint(cbuf,1);
+						exit(0);
 					} else {
 						snprintf(cbuf,sizeof(cbuf),"Unhandled Error of type[%u] = %s in FFT(b)*FFT(c) step - please send e-mail to ewmayer@aol.com with copy of the p*.stat file attached. Proceeding to next assignment...\n",ierr,returnMlucasErrCode(ierr));
 						mlucas_fprint(cbuf,0); ASSERT(0,cbuf);
