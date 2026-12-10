@@ -6787,7 +6787,7 @@ test does not save its final residue, so a run killed between the two redoes its
 interval on relaunch and reaches the identical result again. Without this check that result went into
 the results file twice. Two lines count as the same result when they are equal apart from the
 timestamp: same exponent, test type, residue, shift count, FFT length, error counts and assignment ID.
-Returns 1 if the line was appended, 0 if it was already present or the file could not be opened. */
+Returns 1 if the line was appended, 0 if it was already present or the file could not be opened or written. */
 int append_result_line(const char *fname, const char *line)
 {
 	static char want[STR_MAX_LEN*4], have[STR_MAX_LEN*4], in[STR_MAX_LEN*4];
@@ -6808,8 +6808,9 @@ int append_result_line(const char *fname, const char *line)
 	}
 	fptr = mlucas_fopen(fname,"a");
 	if(!fptr) return 0;
-	fprintf(fptr,"\n%s",line); fclose(fptr);
-	return 1;
+	int ok = (fprintf(fptr,"\n%s",line) >= 0);
+	ok &= (fclose(fptr) == 0);	// A buffered write can first fail here, e.g. on a full disk
+	return ok;
 }
 
 uint32 filegrep(const char *fname, const char *find_str, char *p_cstr, uint32 find_before_line_number)
