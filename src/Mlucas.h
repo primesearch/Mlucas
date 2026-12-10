@@ -113,6 +113,7 @@ uint32	gcd(uint32 stage, uint64 p, uint64 *vec1, uint64 *vec2, uint32 nlimb, cha
 void	modinv(uint64 p, uint64 *vec1, uint64 *vec2, uint32 nlimb);
 int		restart_file_valid(const char *fname, const uint64 p, uint8 *arr1, uint8 *arr2);
 uint32	filegrep(const char *fname, const char *find_str, char *p_cstr, uint32 find_before_line_number);
+int	append_result_line(const char *fname, const char *line);
 void	write_fft_debug_data(double a[], int jlo, int jhi);
 
 /* pm1.c: */
