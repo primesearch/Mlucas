@@ -1634,26 +1634,27 @@ extern int NTHREADS;
 	#define COMPILER_VERSION "[Unknown]"
 #endif
 
-/* Suppress loop auto-vectorization for the following loop.
-Clang's loop vectorizer miscompiles the outer DFT-dispatch loops in the radix-{144,176,208}
-dif_pass1() routines on an AVX-512 build, silently producing a wrong residue. Tested at
-288K radset {144,8,8,16}, p = 5782013, -shift 0 (correct Res64 = 9869BE81D9AB1564):
+/* Suppress loop auto-vectorization for the following loop, on the compilers that miscompile it.
+Clang 14 through 20 miscompile the outer DFT-dispatch loops in the radix-{144,176,208} dif_pass1()
+routines of an AVX-512 build: LoopVectorizePass on that loop is the first bad pass (-opt-bisect-limit),
+and the run silently produces a wrong residue. Only the radix files were swapped between builds, all
+linked into the same gcc build and run natively on AMD EPYC 9R45 (Zen 5), at -iters 100 and residue
+shifts 0, 1400560 and 12345, for 144 at 288K {144,8,8,16}, 176 at 352K {176,8,8,16} and 208 at 208K
+{208,16,32} and 832K {208,8,16,16}:
 
-	clang  14.0.0	8518F7A93A6691AE	wrong
-	clang  18.1.3	8518F7A93A6691AE	wrong
-	clang  19.1.7	8518F7A93A6691AE	wrong
-	clang  20.1.8	8518F7A93A6691AE	wrong
-	clang  21.1.8	9869BE81D9AB1564	ok
-	clang  22.1.8	9869BE81D9AB1564	ok
-	gcc 13, 16	9869BE81D9AB1564	ok
+	clang  4 - 11	loop not vectorized			ok
+	clang 12 - 13	vectorized (VF 8, IC 1)		ok
+	clang 14 - 20	vectorized (VF 8, IC 1)		wrong: 144 and 176 at shift 0, 176 and 208 at nonzero shifts
+	clang 21 - 22	vectorized (VF 8, IC 1)		ok
+	gcc 15			-							ok
 
-so the last known-bad is 20.1.8 and the first known-good 21.1.8; no 21.x before 21.1.8 was
-available to test. Apple clang uses its own version numbering that does not map onto upstream
-LLVM releases, so treat it as affected regardless of major.
-Deliberately expands to nothing for non-clang compilers and for clang < 3.5, which predates
-"#pragma clang loop": both warn on an unrecognized pragma under -Wall, which every Mlucas build uses. */
-#if defined(__clang__) && (defined(__apple_build_version__) || __clang_major__ < 21) \
-	&& (__clang_major__ > 3 || (__clang_major__ == 3 && __clang_minor__ >= 5))	// clang loop pragmas arrived in 3.5
+Clang 21 vectorizes the loop the same way (same width and interleave count) and gets it right, so this
+is a codegen fix in 21, not a cost-model change hiding the bug. Clang 18 also vectorizes this loop in an
+AVX2 build (VF 4), and there the residues are correct, so only AVX-512 builds need the pragma.
+Apple clang numbers its releases independently of upstream LLVM, so it is treated as affected whatever
+its major version. Expands to nothing everywhere else: gcc warns on an unrecognized pragma under -Wall. */
+#if defined(__clang__) && defined(USE_AVX512) \
+	&& (defined(__apple_build_version__) || (__clang_major__ >= 14 && __clang_major__ <= 20))
 	#define CLANG_NO_LOOP_VECTORIZE	_Pragma("clang loop vectorize(disable)")
 #else
 	#define CLANG_NO_LOOP_VECTORIZE
