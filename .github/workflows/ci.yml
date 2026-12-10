@@ -590,9 +590,15 @@ jobs:
         # -knl makes SDE abort on any instruction outside the KNL ISA, which is what this job checks.
         # Threads help even under the emulator: '-s t' takes 810 s on one core and 351 s on four.
         cd obj_avx512_knl
+        # Same rule as the other self-test ladders: fail on 1 (a wrong answer) or a crash, tolerate 2. This
+        # step has no set -e, so without the per-tier status only the last tier's would count.
+        rc=0
         for s in tt t; do
-          "../$SDE_DIR/sde64" -knl -- ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
+          st=0
+          "../$SDE_DIR/sde64" -knl -- ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+          if (( st != 0 && st != 2 )); then rc=1; fi
         done
+        (( rc == 0 ))
     - name: Mfactor self-test under emulated Knights Landing
       run: |
         set -x -o pipefail
