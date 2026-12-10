@@ -22,7 +22,7 @@ jobs:
             container: 'centos:6'
           - os: ubuntu-latest
             platform: linux/386
-            container: 'centos:6'
+            container: 'centos:7'
           - os: ubuntu-26.04-arm
             platform: linux/arm64/v8
             container: 'centos:7'
@@ -52,7 +52,7 @@ jobs:
                 yum install -y devtoolset-8-gcc make time m4 # gmp-devel gmp-static # hwloc-devel
                 source /opt/rh/devtoolset-8/enable
                 ;;
-            i386)
+            i686)
                 echo i386 >/etc/yum/vars/basearch
                 echo i686 >/etc/yum/vars/arch
                 echo i686-redhat-linux >/etc/rpm/platform
@@ -375,7 +375,7 @@ jobs:
         echo "LDFLAGS=-LC:\msys64\${{ matrix.sys }}\lib" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
     - name: Install
       run: |
-        pacman -S --noconfirm "${env:PACKAGE_PREFIX}toolchain"
+        pacman -S --noconfirm "${env:PACKAGE_PREFIX}toolchain" "${env:PACKAGE_PREFIX}pkgconf"
         pacman -S --noconfirm "${env:PACKAGE_PREFIX}gmp"
         if ("${{ matrix.sys }}" -eq "mingw32") {
           pacman -U --noconfirm "https://mirror.msys2.org/mingw/mingw32/mingw-w64-i686-hwloc-2.13.0-1-any.pkg.tar.zst"
