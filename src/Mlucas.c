@@ -2141,6 +2141,17 @@ READ_RESTART_FILE:
 		// We do NOT exit here: we fall through to the normal checkpoint-write code below (which then does
 		// 'if(ierr == ERR_INTERRUPT) exit(0);' after the savefile has been safely written and fclosed).
 		if(ierr == ERR_INTERRUPT) {
+			/* v21: No interrupt checkpoint in the final interval of a Gerbicz-checked run. Its savefile cannot support the
+			end-of-run check: if written after the last checkproduct update, the relaunch resumes past that update with no
+			copy of the checkproduct from before it, never sets gchk_final, and reports the result with the last update
+			unchecked; and the b[]-undo above is wrong for an update that already returned b[] to integer form. Exit
+			without writing one instead - the savefiles from the last regular checkpoint stay, and the relaunch redoes
+			this interval (at most ITERS_BETWEEN_CHECKPOINTS iterations), final update and check included: */
+			if(DO_GCHECK && ihi == maxiter) {
+				snprintf(cbuf,sizeof(cbuf),"Received signal %d in the final iteration interval: exiting without an interrupt savefile; the relaunch resumes from iteration %u and redoes the end-of-run Gerbicz check.\n",(int)MLUCAS_INTERRUPT_SIGNO,ilo);
+				mlucas_fprint(cbuf,1);
+				exit(0);
+			}
 			ihi = ROE_ITER;	// Last-iteration-completed-before-interrupt saved here; savefile is written for this iter
 			// Report the signal safely here on the main thread (the async handler only recorded the number):
 			const char *signame;
@@ -2183,6 +2194,14 @@ READ_RESTART_FILE:
 		loop_exit = (ihi == maxiter) && (INTERACT || (TEST_TYPE != TEST_TYPE_PM1 && !(TEST_TYPE == TEST_TYPE_PRIMALITY && MODULUS_TYPE == MODULUS_TYPE_FERMAT)));
 		if(loop_exit && !gchk_final)
 				break;
+		/* v21: A signal that arrives after the final interval's last squaring has been polled leaves no ierr, but its
+		cleared MLUCAS_KEEP_RUNNING skips the end-of-run check below, after which the deferred exit would report the
+		result unchecked. Exit as for an interrupt anywhere else in the final interval, without a result or savefile: */
+		if(loop_exit && gchk_final && !MLUCAS_KEEP_RUNNING) {
+			snprintf(cbuf,sizeof(cbuf),"Received signal %d before the end-of-run Gerbicz check: exiting without a result; the relaunch resumes from iteration %u and redoes the check.\n",(int)MLUCAS_INTERRUPT_SIGNO,ilo);
+			mlucas_fprint(cbuf,1);
+			exit(0);
+		}
 
 		/* If Mersenne/PRP or Fermat test, do Gerbicz-check every million squarings. Make sure current run has done at least
 		one intermediate G-checkproduct update. How do we know that current iter-interval (ilo,ihi] contains such an update?
