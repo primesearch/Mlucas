@@ -3388,7 +3388,7 @@ if(~pshift != p+78) {
 				, *gq0,*gq1,*gq2/* ,*gqhi52 */, *gqinv0,*gqinv1,*gqinv2, *gx0,*gx1,*gx2
 				, *hq0,*hq1,*hq2/* ,*hqhi52 */, *hqinv0,*hqinv1,*hqinv2, *hx0,*hx1,*hx2
 				, *two26f, *two26i, *two13i;
-		  /* x, carried between the asm statements in these registers - see the X78_REGS* comment in twopmodq80.h: */
+		  /* x, carried between the asm statements in these registers - see the x78r<N> comment at the top of twopmodq80.h: */
 		  #ifdef USE_AVX
 			typedef double x78_vec __attribute__((vector_size(32)));
 			register x78_vec x78r0 __asm__("ymm0"), x78r2 __asm__("ymm2"), x78r4 __asm__("ymm4"), x78r8 __asm__("ymm8"), x78r10 __asm__("ymm10"), x78r12 __asm__("ymm12");
@@ -3839,7 +3839,7 @@ if(~pshift != p+78) {
 				"vmovaps	    (%%rax),%%ymm0	\n\t	vmovaps	0x20(%%rax),%%ymm8	\n\t"\
 				"vmovaps	0x40(%%rax),%%ymm2	\n\t	vmovaps	0x60(%%rax),%%ymm10	\n\t"\
 				"vmovaps	0x80(%%rax),%%ymm4	\n\t	vmovaps	0xa0(%%rax),%%ymm12	\n\t"\
-				: X78_REGS6_OUT	/* x - see the X78_REGS* comment in twopmodq80.h */\
+				: "=x" (x78r0), "=x" (x78r2), "=x" (x78r4), "=x" (x78r8), "=x" (x78r10), "=x" (x78r12)	/* x - see the x78r<N> comment at the top of twopmodq80.h */\
 				: [__ax0] "m" (ax0)		/* All inputs from memory addresses here */\
 				: "cc","memory","rax"	/* Clobbered registers */\
 			);
@@ -3851,7 +3851,7 @@ if(~pshift != p+78) {
 				"movaps	    (%%rax),%%xmm0	\n\t	movaps	0x10(%%rax),%%xmm4	\n\t	movaps	0x20(%%rax),%%xmm8	\n\t	movaps	0x30(%%rax),%%xmm12	\n\t"\
 				"movaps	0x40(%%rax),%%xmm1	\n\t	movaps	0x50(%%rax),%%xmm5	\n\t	movaps	0x60(%%rax),%%xmm9	\n\t	movaps	0x70(%%rax),%%xmm13	\n\t"\
 				"movaps	0x80(%%rax),%%xmm2	\n\t	movaps	0x90(%%rax),%%xmm6	\n\t	movaps	0xa0(%%rax),%%xmm10	\n\t	movaps	0xb0(%%rax),%%xmm14	\n\t"\
-				: X78_REGS12_OUT	/* x - see the X78_REGS* comment in twopmodq80.h */\
+				: "=x" (x78r0), "=x" (x78r1), "=x" (x78r2), "=x" (x78r4), "=x" (x78r5), "=x" (x78r6), "=x" (x78r8), "=x" (x78r9), "=x" (x78r10), "=x" (x78r12), "=x" (x78r13), "=x" (x78r14)	/* x - see the x78r<N> comment at the top of twopmodq80.h */\
 				: [__ax0] "m" (ax0)	/* All inputs from memory addresses here */\
 				: "cc","memory","rax"	/* Clobbered registers */\
 			);
@@ -3884,7 +3884,7 @@ if(~pshift != p+78) {
 				"vmovaps	%%ymm2,0x40(%%rax)	\n\t	vmovaps	%%ymm10,0x60(%%rax)	\n\t"\
 				"vmovaps	%%ymm4,0x80(%%rax)	\n\t	vmovaps	%%ymm12,0xa0(%%rax)	\n\t"\
 				:				/* outputs: none */\
-				: [__ax0] "m" (ax0)	, X78_REGS6_IN	/* x - see the X78_REGS* comment in twopmodq80.h */\
+				: [__ax0] "m" (ax0), "x" (x78r0), "x" (x78r2), "x" (x78r4), "x" (x78r8), "x" (x78r10), "x" (x78r12)	/* x - see the x78r<N> comment at the top of twopmodq80.h */\
 				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 
@@ -3896,7 +3896,7 @@ if(~pshift != p+78) {
 				"movaps	%%xmm1,0x40(%%rax)	\n\t	movaps	%%xmm5,0x50(%%rax)	\n\t	movaps	%%xmm9 ,0x60(%%rax)	\n\t	movaps	%%xmm13,0x70(%%rax)	\n\t"\
 				"movaps	%%xmm2,0x80(%%rax)	\n\t	movaps	%%xmm6,0x90(%%rax)	\n\t	movaps	%%xmm10,0xa0(%%rax)	\n\t	movaps	%%xmm14,0xb0(%%rax)	\n\t"\
 				:					/* outputs: none */\
-				: [__ax0] "m" (ax0), X78_REGS12_IN	/* x - see the X78_REGS* comment in twopmodq80.h */\
+				: [__ax0] "m" (ax0), "x" (x78r0), "x" (x78r1), "x" (x78r2), "x" (x78r4), "x" (x78r5), "x" (x78r6), "x" (x78r8), "x" (x78r9), "x" (x78r10), "x" (x78r12), "x" (x78r13), "x" (x78r14)	/* x - see the x78r<N> comment at the top of twopmodq80.h */\
 				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 
@@ -4903,7 +4903,7 @@ if(~pshift != p+78) {
 		  #ifndef USE_AVX2
 			double *fx1[16],*fx2[16];
 		  #endif
-			/* x, carried between the asm statements in these registers - see the X78_REGS* comment in twopmodq80.h: */
+			/* x, carried between the asm statements in these registers - see the x78r<N> comment at the top of twopmodq80.h: */
 			typedef double x78_vec __attribute__((vector_size(32)));
 			register x78_vec x78r0 __asm__("ymm0"), x78r1 __asm__("ymm1"), x78r2 __asm__("ymm2"), x78r4 __asm__("ymm4"), x78r5 __asm__("ymm5"), x78r6 __asm__("ymm6"),
 			                 x78r8 __asm__("ymm8"), x78r9 __asm__("ymm9"), x78r10 __asm__("ymm10"), x78r12 __asm__("ymm12"), x78r13 __asm__("ymm13"), x78r14 __asm__("ymm14");
@@ -5297,7 +5297,7 @@ if(~pshift != p+78) {
 				"vmovaps	     (%%rax),%%ymm0	\n\t	vmovaps	0x020(%%rax),%%ymm4	\n\t	vmovaps	0x040(%%rax),%%ymm8		\n\t	vmovaps	0x060(%%rax),%%ymm12	\n\t"\
 				"vmovaps	0x080(%%rax),%%ymm1	\n\t	vmovaps	0x0a0(%%rax),%%ymm5	\n\t	vmovaps	0x0c0(%%rax),%%ymm9		\n\t	vmovaps	0x0e0(%%rax),%%ymm13	\n\t"\
 				"vmovaps	0x100(%%rax),%%ymm2	\n\t	vmovaps	0x120(%%rax),%%ymm6	\n\t	vmovaps	0x140(%%rax),%%ymm10	\n\t	vmovaps	0x160(%%rax),%%ymm14	\n\t"\
-				: X78_REGS12_OUT	/* x - see the X78_REGS* comment in twopmodq80.h */\
+				: "=x" (x78r0), "=x" (x78r1), "=x" (x78r2), "=x" (x78r4), "=x" (x78r5), "=x" (x78r6), "=x" (x78r8), "=x" (x78r9), "=x" (x78r10), "=x" (x78r12), "=x" (x78r13), "=x" (x78r14)	/* x - see the x78r<N> comment at the top of twopmodq80.h */\
 				: [__fx0] "m" (dptr)	/* All inputs from memory addresses here */\
 				: "cc","memory","rax"	/* Clobbered registers */\
 			);
@@ -5391,7 +5391,7 @@ if(~pshift != p+78) {
 				"addq	%%rdx,%%rcx		\n\t"\
 				"addq	%%rcx,%%rax		\n\t"\
 				"movq	%%rax,%[__result]	\n\t"\
-				: [__result] "=m" (r), X78_REGS12_INOUT	/* outputs: the template stores into r, and overwrites x */\
+				: [__result] "=m" (r), "+x" (x78r0), "+x" (x78r1), "+x" (x78r2), "+x" (x78r4), "+x" (x78r5), "+x" (x78r6), "+x" (x78r8), "+x" (x78r9), "+x" (x78r10), "+x" (x78r12), "+x" (x78r13), "+x" (x78r14)	/* outputs: the template stores into r, and overwrites x */\
 				: [__fq0] "m" (dptr)	/* All inputs from memory addresses here */\
 				 ,[__two26f] "m" (two26f)	\
 				: "cc","memory","cl","rax","rbx","rcx","rdx","xmm3","xmm7","xmm11","xmm15"	/* Clobbered registers */\
@@ -5406,7 +5406,7 @@ if(~pshift != p+78) {
 				"vmovaps	%%ymm1,0x080(%%rax)	\n\t	vmovaps	%%ymm5,0x0a0(%%rax)	\n\t	vmovaps	%%ymm9 ,0x0c0(%%rax)	\n\t	vmovaps	%%ymm13,0x0e0(%%rax)	\n\t"\
 				"vmovaps	%%ymm2,0x100(%%rax)	\n\t	vmovaps	%%ymm6,0x120(%%rax)	\n\t	vmovaps	%%ymm10,0x140(%%rax)	\n\t	vmovaps	%%ymm14,0x160(%%rax)	\n\t"\
 				:					/* outputs: none */\
-				: [__fx0] "m" (dptr), X78_REGS12_IN	/* x - see the X78_REGS* comment in twopmodq80.h */\
+				: [__fx0] "m" (dptr), "x" (x78r0), "x" (x78r1), "x" (x78r2), "x" (x78r4), "x" (x78r5), "x" (x78r6), "x" (x78r8), "x" (x78r9), "x" (x78r10), "x" (x78r12), "x" (x78r13), "x" (x78r14)	/* x - see the x78r<N> comment at the top of twopmodq80.h */\
 				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 
