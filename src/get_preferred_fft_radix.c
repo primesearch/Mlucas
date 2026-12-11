@@ -64,6 +64,12 @@
 				rest for the lg2(pow2(r0)) term. Thus e.g. r0 = 4032 = 63*64 would map to a [63,6] pair,
 				needing just 6+3 = 9 bits to store, as opposed to 11 bits for (r0-1) = 4095 = 0b11111111111 .
 			***>
+			Until that reworking happens, a .cfg-file entry for a *larger-than-requested* FFT length whose
+			leading radix exceeds 1024 - which the 63*2^k lengths 4032K,8064K,...,516096K all use, r0 = 4032 -
+			simply cannot be encoded. Such entries are skipped (with an informational message) rather than
+			encoded incorrectly; worst case we forgo a faster larger-FFT-length option. Note this restriction
+			applies *only* to the encoding of larger lengths: an entry for the requested length itself is
+			written straight into the NRADICES/RADIX_VEC[] globals and so has no leading-radix limit.
 		- Bits <10:13> store (number of FFT radices);
 		- Each successive pair of higher-order bits stores log2[(intermediate FFT radix)/8]: Since
 		  our smallest permitted intermediate FFT radix is 8 and these must be powers of 2, this
@@ -89,9 +95,10 @@
 */
 uint32	get_preferred_fft_radix(uint32 kblocks)
 {
-	uint32 i, j, k, kprod, found, retval = 0;
+	uint32 i, j, k, kprod, found, unencodable, retval = 0;
 	double tbest = 0, tcurr;
-	char *char_addr;
+	char *char_addr, *nt_addr;
+	uint32 nt, nt_skipped = 0, nt_lo = 0, nt_hi = 0;	// #entries for the target length skipped for a thread-count mismatch, and the range of their counts
 
 	/* FFT-radix configuration file is named mlucas.cfg or fermat.cfg,
 	depending on whether Mersenne or Fermat number test is being done:
@@ -118,6 +125,17 @@ uint32	get_preferred_fft_radix(uint32 kblocks)
 				within range in favor of an out-of-range one that later trips the caller's ASSERT:
 				*/
 				if((i >= kblocks) && (i <= (kblocks<<1)) && (char_addr = strstr(g_in_line, "msec/iter =")) != 0) {
+					/* Entries carry the thread count they were timed with ('nthreads = N', which the self-test writes;
+					versions up to 21.0.2 did not). A radix set that is fastest at 1 thread is often not fastest at
+					4 or 16, because the FFT-phase working set grows with the thread count, so a timing taken with a
+					different count is not evidence for this run: skip such lines. Lines without the field (older
+					cfg files) are accepted as before. Doing this before the duplicate-entry check below is what
+					lets one cfg file hold an entry per (FFT length, thread count):
+					*/
+					if((nt_addr = strstr(g_in_line, "nthreads =")) != 0x0 && sscanf(nt_addr + 10, "%u", &nt) == 1 && nt != (uint32)NTHREADS) {
+						if(i == kblocks) { if(!nt_skipped++) nt_lo = nt_hi = nt; else if(nt < nt_lo) nt_lo = nt; else if(nt > nt_hi) nt_hi = nt; }	// Reported below, only if no matching entry turns up
+						continue;
+					}
 					/* Stores whether we found an entry for the requested FFT length
 					(whether that proves to have the best timing for lengths >= kblocks or not): */
 					if(i == kblocks) {
@@ -136,6 +154,7 @@ uint32	get_preferred_fft_radix(uint32 kblocks)
 							}
 							char_addr += 9;	// 9 chars in "radices ="
 							kprod = 1;	/* accumulate product of radices */
+							unencodable = FALSE;	/* Set if this entry's leading radix won't fit the compact encoding */
 							for(j = 0; j < 10; j++) {	/* Read in the radices */
 								if(sscanf(char_addr, "%d", &k) != 1) {
 									snprintf(cbuf, sizeof(cbuf),"get_preferred_fft_radix: invalid format for %s file: failed to read %dth element of radix set, offending input line %s", CONFIGFILE, j, g_in_line);
@@ -148,11 +167,15 @@ uint32	get_preferred_fft_radix(uint32 kblocks)
 									// we have current radix k = 8, an opening while( isspace(*char_addr++)) increments char_addr to the WS
 									// *following* the 8, and the loop continues, causing us to "lose the current radix",
 									// leading to an eventual ASSERT in the kprod-based looping sanity checks.
+									// The 2nd loop must also stop at the terminating NUL: if the .cfg file's last line
+									// lacks a trailing newline, the final radix token ends at end-of-string and an
+									// unguarded !isspace() scan runs off the end of g_in_line[] (ASan: global-buffer-
+									// overflow). Stopping on '\0' leaves char_addr on the terminator, which the leading
+									// isspace()-skip above then also stops on, so a truncated final line simply parses
+									// as far as its data goes.
 									while( isspace((unsigned char)*char_addr)) char_addr++;	// 1. First skip any WS preceding current numeric token
-									while(!isspace((unsigned char)*char_addr)) char_addr++;	// 2. Look for first WS char following current numeric token
-									if(j == 0)
-										ASSERT(k <= 1024, "get_preferred_fft_radix: Leading radix > 1024: out of range!");
-									else if(k) {
+									while(*char_addr && !isspace((unsigned char)*char_addr)) char_addr++;	// 2. Look for first WS char following current numeric token
+									if(j && k) {
 										ASSERT(k <= 32  , "get_preferred_fft_radix: Intermediate radix > 32: out of range!");
 										ASSERT(isPow2(k), "get_preferred_fft_radix: Intermediate FFT radix not a power of 2!");
 									}
@@ -167,6 +190,14 @@ uint32	get_preferred_fft_radix(uint32 kblocks)
 											RADIX_VEC[j] = k;
 										}
 									} else {	/* Otherwise, store radix-set data into retval in above-described compact form */
+										/* Bits <0:9> hold (leading radix - 1), so a leading radix > 1024 - as used by the
+										63*2^k FFT lengths, all of which lead with radix 4032 - cannot be encoded. Rather
+										than abort the run (which is what the ASSERT that used to live here did, even for
+										a perfectly valid self-test-generated .cfg entry), just decline to offer this
+										longer length as an alternative to the requested one: */
+										if(j == 0 && k > 1024) {
+											unencodable = TRUE;	break;
+										}
 										if(k == 0) {	/* Bits <10:13> store (number of FFT radices): */
 											if(!((retval >> 10) & 0xf))	/* Set based only position of first zero in the list */
 												retval += (j << 10);
@@ -183,6 +214,10 @@ uint32	get_preferred_fft_radix(uint32 kblocks)
 									}
 								}
 							}
+							if(unencodable) {
+								fprintf(stderr,"INFO: %s entry for FFT length %u K has leading radix %u > 1024, which the compact 32-bit radix encoding cannot represent - ignoring this entry as a longer-but-faster alternative to the requested %u K.\n", CONFIGFILE, i, k, kblocks);
+								continue;
+							}
 							/* Product of real-FFT radices (kblocks) must be divisible by 1K = 1024
 							Since (kprod) here is product of complex radices, first multiply it by 2:
 							*/
@@ -192,7 +227,7 @@ uint32	get_preferred_fft_radix(uint32 kblocks)
 								ASSERT(0, cbuf);
 							}
 							kprod >>= 10;
-							tbest = tcurr;
+							tbest = tcurr;	CFG_MSEC_PER_ITER = tcurr;	// v21: exported for the p-1 Gerbicz-interval default
 							if(i == kblocks) {
 								/* Product of radices must equal complex vector length (n/2): */
 								if(kprod != kblocks) {
@@ -218,6 +253,15 @@ uint32	get_preferred_fft_radix(uint32 kblocks)
 	Otherwise clear RADIX_VEC and return 0:
 	*/
 	if(!found) {
+		if(nt_skipped) {
+			char nt_str[24];
+			if(nt_lo == nt_hi)
+				snprintf(nt_str, sizeof(nt_str), "%u", nt_lo);
+			else
+				snprintf(nt_str, sizeof(nt_str), "%u-%u", nt_lo, nt_hi);
+			fprintf(stderr, "INFO: %s has %u entr%s for FFT length %uK, but timed at %s threads rather than this run's %d; ignoring %s.\n",
+				CONFIGFILE, nt_skipped, nt_skipped == 1 ? "y" : "ies", kblocks, nt_str, NTHREADS, nt_skipped == 1 ? "it" : "them");
+		}
 		retval = 0;
 		for(j=0; j<10; j++) { RADIX_VEC[j] = 0; }
 		NRADICES = 0;
@@ -236,7 +280,9 @@ uint32	extractFFTlengthFrom32Bit (uint32 n)
 	ASSERT(retval > 4, "extractFFTlengthFrom32Bit: Leading radix must be 5 or larger!");
 	/* Bits <10:13> store (number of FFT radices): */
 	nrad   = (n & 0xf)    ;	n >>= 4;
-	ASSERT(nrad >=  3, "extractFFTlengthFrom32Bit: Number of radices must be 3 or larger!");
+	/* The smallest radix sets in get_fft_radices() have 2 radices (1K sets 0 and 1, 2K set 1 = 32,32),
+	and get_preferred_fft_radix() encodes a faster 2K entry this way when asked for 1K: */
+	ASSERT(nrad >=  2, "extractFFTlengthFrom32Bit: Number of radices must be 2 or larger!");
 	/* Each successive pair of higher-order bits stores log2[(intermediate FFT radix)/8]: */
 	for(i = 1; i < nrad; i++)	/* Already done leading radix, so start at 1, not 0 */
 	{
@@ -256,7 +302,7 @@ void	extractFFTradicesFrom32Bit(uint32 n)
 	RADIX_VEC[0] = retval;
 	/* Bits <10:13> store (number of FFT radices): */
 	nrad   = (n & 0xf)    ;	n >>= 4;
-	ASSERT(nrad >=  3, "extractFFTradicesFrom32Bit: Number of radices must be 3 or larger!");
+	ASSERT(nrad >=  2, "extractFFTradicesFrom32Bit: Number of radices must be 2 or larger!");
 	ASSERT(nrad <= 10, "extractFFTradicesFrom32Bit: Number of radices must be 10 or smaller!");
 	NRADICES = nrad;
 	/* Each successive pair of higher-order bits stores log2[(intermediate FFT radix)/8]: */

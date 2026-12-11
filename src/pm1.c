@@ -30,6 +30,12 @@ Then to run, e.g.
 #include "Mlucas.h"
 #define STR_MAX_LEN 1024
 
+// P-1 Stage 1 B1 bounds. The Stage 1 prime-powers product has ~1.5*B1 bits and its bitlength is stored
+// as a uint32, so B1 must satisfy 1.5*B1 <= 2^32, i.e. B1 <= 2^33/3 = 2863311530. Lower bound of 10^4
+// avoids a large-buffer-count underflow of qlo in Stage 2 (see pm1_set_bounds()):
+#define PM1_B1_MIN         10000u
+#define PM1_B1_MAX    2863311530u	// = 2^33/3
+
 #ifdef PM1_STANDALONE
 	#warning Building pm1.c in PM1_STANDALONE mode.
 	char STATFILE[] = "pm1_debug.txt";
@@ -43,9 +49,29 @@ Then to run, e.g.
 	uint32 PM1_S2_NBUF = 0;	// # of floating-double residue-length memblocks available for Stage 2
 	uint32 B1 = 0;
 	uint64 B2 = 0ull, B2_start = 0ull;
-	char cbuf[STR_MAX_LEN*2];
+	char cbuf[STR_MAX_LEN*3];	// Must match the extern in Mdata.h - a narrower definition here is a
+								// conflicting type, and breaks the PM1_STANDALONE build outright.
 	uint32 SYSTEM_RAM, MAX_RAM_USE;	// Total usable main memory size, and max. amount of that to use per instance, in MB
 	double MME;
+	// Parse an unsigned decimal command-line value of at most 'maxval', returning 1 on success and 0 on any of: no leading digit
+	// (strtoull() would accept leading whitespace and a '+' or '-' sign, and a '-' wraps the value around), trailing characters
+	// (so '8e2' is not read as 8), or a value above 'maxval' (which includes strtoull()'s ERANGE overflow). Parsing at full width,
+	// rather than narrowing a (uint32)strtoul, is what stops e.g. -m 4294967297 from wrapping to m = 1:
+	static int parse_uint_arg(const char *s, uint64 maxval, uint64 *out) {
+		char *endp;
+		unsigned long long v;
+		if(*s < '0' || *s > '9') return 0;
+		errno = 0;
+		v = strtoull(s,&endp,10);
+		if(errno == ERANGE || *endp != '\0' || v > maxval) return 0;
+		*out = (uint64)v;	return 1;
+	}
+	// Same, for a uint32-valued arg:
+	static int parse_u32_arg(const char *s, uint32 *out) {
+		uint64 v;
+		if(!parse_uint_arg(s, 0xFFFFFFFFull, &v)) return 0;
+		*out = (uint32)v;	return 1;
+	}
 #else
 	uint32 pm1_standlone = 0;
 #endif
@@ -78,6 +104,13 @@ Then to run, e.g.
 #endif
 
 /*************** Bytewise utility routines needed by prime-pairing algorithm ***************/
+// v21: mod-2^64 sum of a uint64 vector, for the stage 2 static-table checksums:
+static uint64 pm1_s2_checksum(const uint64 a[], uint32 len) {
+	uint64 s = 0ull; uint32 i;
+	for(i = 0; i < len; i++) s += a[i];
+	return s;
+}
+
 void bytevec_bitstr(uint8*x, int nbytes, char*ostr)
 {
 	int i;
@@ -199,11 +232,11 @@ uint32 pm1_set_bounds(const uint64 p, const uint32 n, const uint32 tf_bits, cons
 			PM1_S2_NBUF = (uint32)dtmp - 5;
 		}
 	}
-	// Force B1 >= 10^4 to avoid possible large-buffer-count underflow of qlo in stage 2.
-	// Conservatively use (#bits in Stage 1 prime-powers product ~= 1.5*B1), must fit into a uint32, thus B1_max = 2^33/3 = 2863311530:
+	// PM1_B1_MIN/PM1_B1_MAX (defined at top of file) bound B1: lower to avoid a Stage 2 qlo underflow,
+	// upper (2^33/3) so the ~1.5*B1-bit Stage 1 prime-powers product's bitlength fits a uint32:
 	i64 = p>>7;
-	ASSERT(i64 <= 2863311530ull, "Stage 1 prime-powers product must fit into a uint32; default B1 for your exponent is too large!");
-	B1 = MAX((uint32)i64,10000);	// #bits in Stage 1 prime-powers product ~= 1.4*B1, so e.g. B1 = p/128 gives a ~= 1.1*p/100 bits
+	ASSERT(i64 <= PM1_B1_MAX, "Stage 1 prime-powers product must fit into a uint32; default B1 for your exponent is too large!");
+	B1 = MAX((uint32)i64,PM1_B1_MIN);	// #bits in Stage 1 prime-powers product ~= 1.4*B1, so e.g. B1 = p/128 gives a ~= 1.1*p/100 bits
 	B1 = (B1 + 99999)*inv100k;	B1 *= 100000;	ASSERT(B1 >= 100000, "B1 unacceptably small!");	// Round up to nearest 100k:
 	if(PM1_S2_NBUF < 24) {
 		sprintf(cbuf,"pm1_set_bounds: Insufficient free memory for Stage 2 ... will run only Stage 1.\n");
@@ -334,33 +367,47 @@ global would be needed to store that - and remultiply by the appropriate one for
 uint32 compute_pm1_s1_product(const uint64 p) {
 	const double A = 1.1;
 	ASSERT(B1 > 0, "Call to compute_pm1_s1_product needs Stage 1 bound global B1 to be set!");
-	double ln = log(B1), lg = ln*ILG2;
-	uint32 i,len = 0,nmul,nbits,ebits = (uint32)((lg-A)*B1/(ln-A));
+	uint32 i,len = 0,nmul,nbits,ebits,s1p_alloc;
 	uint64 iseed,maxmult;
+	double ln,lg;
 	char savefile[STR_MAX_LEN];
 
-	// Compute Stage 1 prime-powers product, starting with alloc of needed memory:
-	uint32 s1p_alloc = ((ebits + 63)>>6) + 1;	// Add 1 to account for seeding-by-binary-exponent described below
-	PM1_S1_PRODUCT = ALLOC_UINT64(PM1_S1_PRODUCT, s1p_alloc);
-	if(!PM1_S1_PRODUCT ){
-		sprintf(cbuf, "ERROR: unable to allocate array PM1_S1_PRODUCT with %u linbs in main.\n",s1p_alloc);
-		mlucas_fprint(cbuf,pm1_standlone+1);	ASSERT(0,cbuf);
-	}
-
-	// (E.g. on restart) First see if a savefile holding the precomputed/bit-reversed product for this p and B1 exists:
   #ifndef PM1_STANDALONE
+	// Build the ".s1_prod" precomputed-product savefile name:
 	strcpy(savefile, RESTARTFILE);
 	savefile[0] = ((MODULUS_TYPE == MODULUS_TYPE_MERSENNE) ? 'p' : 'f');
 	strcat(savefile, ".s1_prod");
-	if((len = read_pm1_s1_prod(savefile, p, &PM1_S1_PROD_BITS, PM1_S1_PRODUCT, &PM1_S1_PROD_RES64)) != 0) {
+	/* (E.g. on restart) First see if a savefile holding the precomputed/bit-reversed product exists. If a P-1 run is in
+	progress, read_pm1_s1_prod() adopts the savefile's B1 if it differs from the current run's, and it allocates
+	PM1_S1_PRODUCT to fit, so it must be called *before* we size the buffer from B1 below. Rationale: pm1_set_bounds()
+	auto-sizes B1 from available RAM (a low-memory run bumps B1 up ~25% to run a deeper Stage 1), so a restart under a
+	different memory budget can pick a different B1 than the Stage 1 already in progress. The in-progress powering (and
+	the residue restart-file's iteration count) belong to the B1 recorded in this savefile, and a partial powering to
+	one B1 is not interchangeable with any other, so we resume that exact Stage 1 rather than silently recomputing at a
+	different B1. To instead start a fresh run at a different B1, delete this exponent's p-1 savefiles first. (If no
+	run is in progress, a savefile at another B1 is left over from an earlier run, and is ignored and overwritten.) */
+	// Not for a command-line (INTERACT) run, which keeps no savefiles; its first call here also comes before RESTARTFILE is set:
+	len = INTERACT ? 0 : read_pm1_s1_prod(savefile, p, &PM1_S1_PROD_BITS, &PM1_S1_PRODUCT, &PM1_S1_PROD_RES64);
+  #endif
+	// Estimated #bits in the product, from the (possibly-just-adopted) B1; also the from-scratch alloc size below:
+	ln = log(B1); lg = ln*ILG2;	ebits = (uint32)((lg-A)*B1/(ln-A));
+  #ifndef PM1_STANDALONE
+	if(len != 0) {
+		PM1_S1_PROD_B1 = B1;	// The stored product corresponds to (the possibly-just-adopted) B1
 		sprintf(cbuf, "INFO: Successfully read precomputed/bit-reversed Stage 1 prime-powers product savefile for this modulus and B1 = %u.\n",B1);
 		mlucas_fprint(cbuf,pm1_standlone+1);
-	} else {	// Compute product from scratch:
+	} else {	// Compute product from scratch, starting with alloc of needed memory:
   #endif
+		s1p_alloc = ((ebits + 63)>>6) + 1;	// Add 1 to account for seeding-by-binary-exponent described below
+		PM1_S1_PRODUCT = ALLOC_UINT64(PM1_S1_PRODUCT, s1p_alloc);
+		if(!PM1_S1_PRODUCT ){
+			snprintf(cbuf, sizeof(cbuf), "ERROR: unable to allocate array PM1_S1_PRODUCT with %u linbs in main.\n",s1p_alloc);
+			mlucas_fprint(cbuf,pm1_standlone+1);	ASSERT(0,cbuf);
+		}
 		// For M(p) want to seed the S1 prime-powers product with 2*p; for F(m) we want seed = 2^(m+2). Since in the latter
 		// case our input p contains 2^m, can handle both cases via iseed = 4*p, giving an extra *2 in the Mersenne case:
 		iseed = p<<2;	ASSERT((iseed>>2) == p,"Binary exponent overflows (uint64)4*p in compute_pm1_s1_product!");
-		len = pm1_s1_ppow_prod(iseed, B1, PM1_S1_PRODUCT, &nmul, &maxmult);	PM1_S1_PROD_B1 = B1;
+		len = pm1_s1_ppow_prod(iseed, B1, PM1_S1_PRODUCT, s1p_alloc, &nmul, &maxmult);	PM1_S1_PROD_B1 = B1;
 		nbits = (len<<6)-mi64_leadz(PM1_S1_PRODUCT,len);
 		if(len > s1p_alloc) {
 			sprintf(cbuf,"Size of S1 prime-powers product exceeds alloc of PM1_S1_PRODUCT[]!");
@@ -392,13 +439,13 @@ uint32 compute_pm1_s1_product(const uint64 p) {
 		for(i = 0; i < len; i++) { PM1_S1_PROD_RES64 += PM1_S1_PRODUCT[i]; }
   #ifndef PM1_STANDALONE
 		// Write result to savefile:
-		if(!write_pm1_s1_prod(savefile, p, PM1_S1_PROD_BITS, PM1_S1_PRODUCT, PM1_S1_PROD_RES64)) {
+		if(!INTERACT && !write_pm1_s1_prod(savefile, p, PM1_S1_PROD_BITS, PM1_S1_PRODUCT, PM1_S1_PROD_RES64)) {
 			snprintf(cbuf, sizeof(cbuf),"WARN: Unable to write precomputed/bit-reversed Stage 1 prime-powers product to savefile %s.\n",savefile);
 			mlucas_fprint(cbuf,pm1_standlone+1);
 		}
 	} 	// endif(read_pm1_s1_prod)
   #endif
-	sprintf(cbuf,"Product of Stage 1 prime powers with b1 = %u is %u bits (%u limbs), vs estimated %u. Setting PRP_BASE = 3.\n",B1,PM1_S1_PROD_BITS+1,len,ebits);
+	snprintf(cbuf,sizeof(cbuf),"Product of Stage 1 prime powers with B1 = %u is %u bits (%u limbs), vs estimated %u. Setting PRP_BASE = 3.\n",B1,PM1_S1_PROD_BITS+1,len,ebits);
 	mlucas_fprint(cbuf,pm1_standlone+1);
 	PRP_BASE = 3;
 	sprintf(cbuf,"BRed (PM1_S1_PRODUCT sans leading bit) has %u limbs, Res64 = %" PRIu64 "\n",len,PM1_S1_PROD_RES64);
@@ -408,11 +455,12 @@ uint32 compute_pm1_s1_product(const uint64 p) {
 
 // Compute product of Stage 1 prime powers and store in a uint64[] accumulator.
 // Pointer-args nmul and maxmult return #mi64_mul_scalar calls and max value of the scalar multiplier for same:
-uint32 pm1_s1_ppow_prod(const uint64 iseed, const uint32 b1, uint64 accum[], uint32 *nmul, uint64 *maxmult) {
+uint32 pm1_s1_ppow_prod(const uint64 iseed, const uint32 b1, uint64 accum[], uint32 accum_alloc, uint32 *nmul, uint64 *maxmult) {
 	uint32 p = 2,i,len,maxbits = 64-leadz64(b1);
 	uint32 loop = 64/maxbits;	// Number of prime-powers we can accumulate inside inner loop while remaining < 2^64
 	uint64 tmp,prod,mult,cy = 0ull;
 	ASSERT(accum != 0x0, "Null accum[] pointer in s1_ppow_prod()");
+	ASSERT(accum_alloc != 0, "Zero accumulator allocation in s1_ppow_prod()");
 	ASSERT(accum != 0x0, "Zero initial seed in s1_ppow_prod()");
 	accum[0] = iseed; len = 1; *nmul = 0; *maxmult = 0ull;
 // Debug-only - allows testing of S1 on known-factor case without actually running S2:
@@ -442,6 +490,13 @@ uint32 pm1_s1_ppow_prod(const uint64 iseed, const uint32 b1, uint64 accum[], uin
 				j++;
 #endif
 			}
+			/* loop = 64/maxbits assumes every factor folded in here is < 2^maxbits, which is true for
+			primes <= b1 but not for the up-to-(loop-1) primes past b1 that the batching can pull in, and
+			badly wrong for tiny b1 (at b1 = 3, loop = 32 and the batch product needs 169 bits). Rather
+			than trust the count, check the multiply itself and flush the batch early if it would wrap -
+			p is deliberately not advanced here, so the next pass re-folds this same prime power: */
+			if(mult > (~0ull)/prod)
+				break;
 			mult *= prod;
 #ifdef PM1_DEBUG
 			if(j > 1)
@@ -453,7 +508,14 @@ uint32 pm1_s1_ppow_prod(const uint64 iseed, const uint32 b1, uint64 accum[], uin
 		}
 		*maxmult = MAX(mult,*maxmult);
 		cy = mi64_mul_scalar(accum, mult, accum, len);	++*nmul;
-		accum[len] = cy; len += (cy != 0ull);
+		/* Bound the growth here, where the write happens. The caller sizes accum[] from an
+		estimate of the product length, and used to check that estimate only *after* this
+		function returned - by which point an under-estimate has already been written past.
+		A zero carry adds no limb, so only a nonzero one needs room: */
+		if(cy != 0ull) {
+			ASSERT(len < accum_alloc, "S1 prime-powers product exceeds the accumulator allocation!");
+			accum[len++] = cy;
+		}
 	}
 #ifdef PM1_DEBUG
 	fprintf(stderr,"\n");
@@ -461,14 +523,59 @@ uint32 pm1_s1_ppow_prod(const uint64 iseed, const uint32 b1, uint64 accum[], uin
 	return len;
 }
 
+#ifndef PM1_STANDALONE
+/* Returns 1 if a P-1 residue savefile which this run will resume from exists for the current modulus and holds a
+nonzero iteration count: for a Stage 2 continuation run (B2_start > B1, as in the assignment parsing), the
+[p|f][expo].s1 file left by the completed Stage 1; otherwise [p|f][expo] or q[expo], for a Stage 1 (or the Stage 2
+which follows it) in progress. Only then does the B1 recorded in the '.s1_prod' product-savefile describe work we are
+resuming; otherwise that file is left over from an earlier, completed run. */
+static int pm1_run_in_progress(void)
+{
+	char fname[STR_MAX_LEN];
+	uint64 nsquares;
+	int i,j,c;
+	FILE*fp;
+	for(i = (B2_start > B1) ? 2 : 0; i < ((B2_start > B1) ? 3 : 2); i++) {
+		strcpy(fname, RESTARTFILE);
+		if(i == 2) strcat(fname, ".s1");
+		fname[0] = (i == 1) ? 'q' : ((MODULUS_TYPE == MODULUS_TYPE_MERSENNE) ? 'p' : 'f');
+		if(!(fp = mlucas_fopen(fname, "rb"))) continue;
+		nsquares = 0ull;	// Savefile starts with TEST_TYPE and MODULUS_TYPE bytes, then the 8-byte nsquares field:
+		if(fgetc(fp) == TEST_TYPE_PM1 && fgetc(fp) == (int)MODULUS_TYPE) {
+			for(j = 0; j < 64; j += 8) {
+				if((c = fgetc(fp)) == EOF) { nsquares = 0ull; break; }
+				nsquares += (uint64)c << j;
+			}
+		}
+		fclose(fp);
+		if(nsquares) return 1;
+	}
+	return 0;
+}
+
+/* Called when the B1 recorded in the product-savefile cannot be established (file missing, or a foreign/corrupt
+header). For a fresh run that is harmless - we recompute at the current B1 - but if a run is in progress, nothing
+else on disk records the B1 it was started with, and resuming its partial powering with the product for any other B1
+silently yields a wrong Stage 1 residue. So in that case refuse to continue: */
+static void pm1_s1_prod_b1_unknown(const char*fname)
+{
+	if(!pm1_run_in_progress()) return;
+	snprintf(cbuf, sizeof(cbuf), "ERROR: A P-1 run for %s is in progress, but the B1 it was started with cannot be read from its product-savefile %s.\n"
+		"Resuming at the current B1 = %u silently gives a wrong Stage 1 residue if that differs from the original B1.\n"
+		"Restore that file, or delete this exponent's P-1 savefiles to start a fresh run.\n", PSTRING, fname, B1);
+	mlucas_fprint(cbuf,1);	ASSERT(0, "P-1 restart B1 unknown: see preceding message.");
+}
+#endif
+
 // Returns 1 on successful read, 0 otherwise:
-int read_pm1_s1_prod(const char*fname, uint64 p, uint32*nbits, uint64 arr[], uint64*sum64)
+int read_pm1_s1_prod(const char*fname, uint64 p, uint32*nbits, uint64 **arr, uint64*sum64)
 {
 	const char func[] = "read_pm1_s1_prod";
 	int retval = 0;
 	uint8 c;
-	uint32 i,j,b1 = 0,nbytes,nlimbs;
+	uint32 i,j,b1 = 0,nbytes,nlimbs,nbits_ok;
 	uint64 itmp64 = 0ull,isum64 = 0ull;
+	(void)p;	// No longer used here; kept so the callers and prototype need not change
 	ASSERT(arr != 0x0, "Null arr pointer!");
 	ASSERT(strlen(fname) != 0, "Empty filename!");
   #ifdef PM1_STANDALONE
@@ -478,48 +585,84 @@ int read_pm1_s1_prod(const char*fname, uint64 p, uint32*nbits, uint64 arr[], uin
 	FILE*fptr = mlucas_fopen(fname, "rb");
 	if(!fptr) {
 		fprintf(stderr,"INFO: precomputed p-1 stage 1 primes-product file %s not found...computing from scratch.\n",fname);
+		pm1_s1_prod_b1_unknown(fname);
 		goto PM1_S1P_READ_RETURN;
 	} else
 		fprintf(stderr,"INFO: precomputed p-1 stage 1 primes-product file %s found...reading...\n",fname);
 
 	if(!test_types_compatible((i = fgetc(fptr)), TEST_TYPE)) {
-		sprintf(cbuf, "ERROR: %s: TEST_TYPE[%u] mismatches one[%u] read from savefile!\n",func,TEST_TYPE,i);
+		snprintf(cbuf, sizeof(cbuf), "ERROR: %s: TEST_TYPE[%u] mismatches one[%u] read from savefile!\n",func,TEST_TYPE,i);
+		mlucas_fprint(cbuf,pm1_standlone+1);	pm1_s1_prod_b1_unknown(fname);
 		goto PM1_S1P_READ_RETURN;
 	}
 	if((i = fgetc(fptr)) != MODULUS_TYPE) {
-		sprintf(cbuf, "ERROR: %s: MODULUS_TYPE[%u] mismatches one[%u] read from savefile!\n",func,MODULUS_TYPE,i);
+		snprintf(cbuf, sizeof(cbuf), "ERROR: %s: MODULUS_TYPE[%u] mismatches one[%u] read from savefile!\n",func,MODULUS_TYPE,i);
+		mlucas_fprint(cbuf,pm1_standlone+1);	pm1_s1_prod_b1_unknown(fname);
 		goto PM1_S1P_READ_RETURN;
 	}
-	// compare b1 of savefile data vs global B1 presumed to have been set by caller:
+	// Read b1 of savefile data, and the bitlength of the precomputed/bit-reversed product:
  	for(j = 0; j < 32; j += 8) {
 		i = fgetc(fptr);	b1 += (uint64)i << j;
 	}
-	if(B1 != b1) {
-		sprintf(cbuf, "INFO: %s: B1 of current run[%u] mismatches one[%u] of savefile data.\n",func,B1,b1);
-		goto PM1_S1P_READ_RETURN;
-	}
-	// Read bitlength of precomputed/bit-reversed product:
 	*nbits = 0;
  	for(j = 0; j < 32; j += 8) {
 		i = fgetc(fptr);	*nbits += i << j;
 	}
+	/* Neither header field is covered by the checksum, which sums only the product limbs, so cross-check them: for
+	b1 >= 10^4 the Stage 1 prime-powers product for bound b1 has between 1.433*b1 and 1.451*b1 bits (checked exactly
+	for all b1 up to 2*10^7), plus at most 66 bits for the 4*p seed, so require 1.4*b1 <= nbits <= 1.5*b1 + 128. This
+	rejects a corrupt B1 (unless it is off by less than ~5%) or bitlength field, and bounds the allocation below: */
+	nbits_ok = (b1 >= PM1_B1_MIN && b1 <= PM1_B1_MAX && 10*(uint64)*nbits >= 14*(uint64)b1 && (uint64)*nbits <= 3*(uint64)b1/2 + 128);
+	if(B1 != b1) {
+		/* The savefile's Stage 1 was run to a different B1 than the current run's. If no P-1 run is in progress for
+		this modulus, the file is left over from an earlier one (e.g. a completed run, followed by a fresh one to a new
+		B1): the current B1 stands, and recomputing the product at it overwrites this file. Otherwise the in-progress
+		powering belongs to the savefile's B1 (pm1_set_bounds() auto-sizes B1 from available RAM, so a restart under a
+		different memory budget can pick a different B1), and a partial powering to one B1 is not interchangeable with
+		any other, so adopt the savefile's B1 and resume that exact Stage 1 - provided its header is plausible: */
+		if(!pm1_run_in_progress()) {
+			snprintf(cbuf, sizeof(cbuf), "INFO: %s: savefile B1 [%u] differs from current-run B1 [%u], and no P-1 run is in progress; recomputing at the current B1.\n",func,b1,B1);
+			mlucas_fprint(cbuf,pm1_standlone+1);	*nbits = 0;
+			goto PM1_S1P_READ_RETURN;
+		} else if(!nbits_ok) {
+			snprintf(cbuf, sizeof(cbuf), "INFO: %s: savefile header [B1 = %u, product bitlength = %u] is implausible; treating as corrupt.\n",func,b1,*nbits);
+			mlucas_fprint(cbuf,pm1_standlone+1);	*nbits = 0;
+			pm1_s1_prod_b1_unknown(fname);	// Does not return, since a run is in progress
+			goto PM1_S1P_READ_RETURN;
+		}
+		snprintf(cbuf, sizeof(cbuf), "INFO: %s: current-run B1 [%u] differs from the Stage 1 savefile's B1 [%u]; adopting the savefile's B1 to safely resume that Stage 1 to completion.\n",func,B1,b1);
+		mlucas_fprint(cbuf,pm1_standlone+1);
+		if(B2_start == B1) B2_start = b1;	// Only re-track a Stage 2 start which pm1_check_bounds() defaulted to B1; keep an explicit one
+		B1 = b1;
+	} else if(!nbits_ok) {	// B1 matches the current run's, so only the bitlength field is bad; recompute the product at this B1:
+		snprintf(cbuf, sizeof(cbuf), "INFO: %s: savefile product bitlength [%u] is implausible for B1 = %u; recomputing.\n",func,*nbits,B1);
+		mlucas_fprint(cbuf,pm1_standlone+1);	*nbits = 0;
+		goto PM1_S1P_READ_RETURN;
+	}
 
-	// Set the number of product bytes and zero the corr. target-array limbs:
+	// Set the number of product bytes, (re)allocate the target array to fit (its size follows the just-read - and
+	// possibly-just-adopted-B1 - product, which the caller cannot size in advance), and zero its limbs:
 	nbytes = (*nbits + 7)/8; nlimbs = (nbytes + 7)/8;
-	for(i = 0; i < nlimbs; i++) { arr[i] = 0ull; }
+	*arr = ALLOC_UINT64(*arr, nlimbs);
+	if(!*arr) {
+		snprintf(cbuf, sizeof(cbuf), "ERROR: %s: unable to allocate array PM1_S1_PRODUCT with %u limbs.\n",func,nlimbs);
+		mlucas_fprint(cbuf,pm1_standlone+1);	ASSERT(0,cbuf);
+	}
+	for(i = 0; i < nlimbs; i++) { (*arr)[i] = 0ull; }
 
 	// Read the bytewise product into our array of 64-bit limbs:
 	// j holds index of current byte of limb, (j>>3) = index of current limb of target
 	for(j = 0; j < nbytes; j++) {				//vvvvvvvvv = 8*j (mod 64)
-		c = fgetc(fptr);	arr[j>>3] += ((uint64)c << ((j<<3)&63));
+		c = fgetc(fptr);	(*arr)[j>>3] += ((uint64)c << ((j<<3)&63));
 	}
 	// Read 8 bytes of simple (sum of limbs, mod 2^64) checksum, compare to one computed from read data:
 	for(j = 0; j < 64; j += 8) {
 		i = fgetc(fptr);	isum64 += (uint64)i << j;
 	}
-	for(i = 0; i < nlimbs; i++) { itmp64 += arr[i]; }
+	for(i = 0; i < nlimbs; i++) { itmp64 += (*arr)[i]; }
 	if(itmp64 != isum64) {
-		sprintf(cbuf, "INFO: %s: Computed checksum[%" PRIX64 "] mismatches one[%" PRIX64 "] appended to savefile data.\n",func,itmp64,isum64);
+		snprintf(cbuf, sizeof(cbuf), "INFO: %s: Computed checksum[%" PRIX64 "] mismatches one[%" PRIX64 "] appended to savefile data.\n",func,itmp64,isum64);
+		mlucas_fprint(cbuf,pm1_standlone+1);
 		*sum64 = 0ull;
 		goto PM1_S1P_READ_RETURN;
 	} else {
@@ -544,7 +687,9 @@ PM1_S1P_READ_RETURN:
 		ASSERT(arr != 0x0, "Null arr pointer!");
 		ASSERT(strlen(fname) != 0, "Empty filename!");
 
-		FILE*fptr = mlucas_fopen(fname, "wb");
+		// v21: atomic-replace: a crash partway through this write formerly left a truncated primes-product
+		// file in place of the previous complete one, and the caller has no backup copy to fall back on:
+		FILE*fptr = mlucas_fopen_atomic(fname, "wb");
 		if(!fptr) {
 			snprintf(cbuf, sizeof(cbuf), "ERROR: Unable to open precomputed p-1 stage 1 primes-product file %s for writing.\n",fname);
 			mlucas_fprint(cbuf,pm1_standlone+1);	ASSERT(0, cbuf);
@@ -582,7 +727,17 @@ PM1_S1P_READ_RETURN:
 		retval = 1;
 
 	PM1_S1P_WRITE_RETURN:
-		if(fptr) { fclose(fptr); fptr = 0x0; }
+		// v21: On the checksum-mismatch path above retval is still 0, i.e. we are abandoning this write;
+		// commit the scratch file over the target only if the data we staged in it is actually good:
+		if(fptr) {
+			if(!retval)
+				mlucas_discard_atomic(fname,fptr);
+			else if(mlucas_fclose_atomic(fname,fptr)) {
+				sprintf(cbuf,"ERROR: Unable to commit precomputed p-1 stage 1 primes-product file %s.\n",fname);
+				mlucas_fprint(cbuf,pm1_standlone+1);	retval = 0;
+			}
+			fptr = 0x0;
+		}
 		return retval;
 	}
 #endif
@@ -1014,7 +1169,7 @@ based on iteration count versus PM1_S1_PROD_BITS as computed from the B1 bound, 
 	int jhi;
 #endif
 	// num_b is #buffers per unit of extended-pairing-window size M; wsize is #bytes needed per 'word' of the associated bitmap
-	uint32 bigstep_pow2,rsize, np=0,ns=0,ierr,nerr,m2,m_is_odd,m_is_even,num_b,psmall,wsize, k,k0=0, nmodmul = 0,nmodmul_save = 0, p1,p2;
+	uint32 bigstep_pow2,rsize, np=0,ns=0,ierr,nerr,m2,m_is_odd,m_is_even,num_b,psmall,wsize, k=0,k0=0, nmodmul = 0,nmodmul_save = 0, p1,p2;
 #if USE_PP1_MULTS
 	uint32 word,bit;
 #elif defined(PM1_DEBUG)
@@ -1033,32 +1188,64 @@ based on iteration count versus PM1_S1_PROD_BITS as computed from the B1 bound, 
 	static double **buf = 0x0;	// on whether bigstep = [210,330,420 or 840]. a[] is simply a tmp-ptr used to init buf[]
 								// and then as an alias for mult[3]. 	<**** NOTE! ****
 	static double *vone = 0x0;	// Holds fwdFFT(1)
+	/* v21: stage 2 exact checks (help.txt section [9]): checksums of the static buf[] tables, taken after their
+	fwd-FFT and re-verified at checkpoints; a scratch array for recomputing the A^((kD)^2) ladder value from the
+	stage 1 residue; and the previous checkpoint's accumulator checksum triplet for the stuck-accumulator test: */
+	static uint64 *bufsum = 0x0, *s2chk_A = 0x0;	static double *s2chk_ptmp = 0x0, *s2chk = 0x0;
+	static uint32 s2chk_round = 0, s2chk_have = 0;	static uint64 s2chk_r64 = 0ull, s2chk_r35 = 0ull, s2chk_r36 = 0ull;
+	static double s2chk_tlast = 0.0, s2chk_tdur = 0.0;
   #ifdef macintosh
 	argc = ccommand(&argv);			/* Macintosh CW */
   #endif
   #ifdef PM1_STANDALONE
 	/******** command-line-argument processing while() loop: ********/
 	uint32 nargs = 1;
+	const char *optval;
 	while(argv[nargs]) {
-		strncpy(stFlag, argv[nargs++], STR_MAX_LEN);
+		// snprintf() always terminates; strncpy() does not when the argument is STR_MAX_LEN or more characters long:
+		snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
 		if(stFlag[0] != '-') {
 			fprintf(stderr, "*** ERROR: Illegal command-line option %s\n", stFlag);
 			fprintf(stderr, "*** The required command-line options are -bigstep [210|330|420|660|840] -b1 [int > 0] -b2 [int > 0] -m [int > 0]\n");	return 1;
 		}
 
+		// All four options take a value, which is a missing argument if the flag was the last one on the command line.
+		// The value is parsed from argv itself rather than from a bounded copy of it, so that an overlong one is
+		// rejected (or, with enough leading zeros, read) whole rather than cut off at the buffer size:
+		optval = argv[nargs];
+		if(STREQ(stFlag, "-bigstep") || STREQ(stFlag, "-b1") || STREQ(stFlag, "-b2") || STREQ(stFlag, "-m")) {
+			if(!optval) {
+				fprintf(stderr, "*** ERROR: option %s requires a value.\n", stFlag);	return 1;
+			}
+			++nargs;
+		}
+
 		if(STREQ(stFlag, "-bigstep")) {
-			strncpy(stFlag, argv[nargs++], STR_MAX_LEN);	bigstep = atoi(stFlag);
+			if(!parse_u32_arg(optval, &bigstep)) {
+				fprintf(stderr, "*** ERROR: -bigstep arg must be an integer in [0, 4294967295]; user entered %.100s.\n", optval);	return 1;
+			}
 		} else if(STREQ(stFlag, "-b1")) {
-			strncpy(stFlag, argv[nargs++], STR_MAX_LEN);	B1 = atoi(stFlag);
+			if(!parse_u32_arg(optval, &B1)) {
+				fprintf(stderr, "*** ERROR: -b1 arg must be an integer in [0, 4294967295]; user entered %.100s.\n", optval);	return 1;
+			}
 		} else if(STREQ(stFlag, "-b2")) {
-			strncpy(stFlag, argv[nargs++], STR_MAX_LEN);	B2 = atoi(stFlag);
+			// B2 is a uint64 - Stage 2 bounds are explicitly allowed to exceed 2^32, so atoi() truncated it:
+			if(!parse_uint_arg(optval, ~0ull, &B2)) {
+				fprintf(stderr, "*** ERROR: -b2 arg must be an integer in [0, 18446744073709551615]; user entered %.100s.\n", optval);	return 1;
+			}
 		} else if(STREQ(stFlag, "-m")) {
-			strncpy(stFlag, argv[nargs++], STR_MAX_LEN);	m = atoi(stFlag);
+			if(!parse_u32_arg(optval, &m)) {
+				fprintf(stderr, "*** ERROR: -m arg must be an integer in [0, 4294967295]; user entered %.100s.\n", optval);	return 1;
+			}
 		} else {
 			fprintf(stderr, "*** ERROR: Unrecognized flag %s.\n", stFlag);	return 1;
 		}
 	}
 	ASSERT(bigstep && B1 && B2 && m, "All 4 args bigstep,b1,b2,m must be set > 0!");
+	// Stage 2 runs q up to B2 + m*bigstep (see the qhi computation below), which must not wrap past 2^64, else the loop gets zero passes:
+	if(B2 > ~0ull - (uint64)m*bigstep) {
+		fprintf(stderr, "*** ERROR: -b2 %" PRIu64 " is too large: B2 + m*bigstep must be at most 18446744073709551615.\n", B2);	return 1;
+	}
 	B2_start = (uint64)B1;
   #else
 	// Check function pointer to [mers|fermat]_mod_square based on modulus type:
@@ -1091,7 +1278,7 @@ based on iteration count versus PM1_S1_PROD_BITS as computed from the B1 bound, 
 	} else if(bigstep == 840) {	// 2^3.3.5.7
 		num_b = 96;	bigstep_pow2 = 3; rsize = 3; psmall = 11;
 	} else {
-		fprintf(stderr, "*** ERROR: -bigstep arg must be one of [210|330|420|660|840]; user entered %s.\n", stFlag);	return 1;
+		fprintf(stderr, "*** ERROR: -bigstep arg must be one of [210|330|420|660|840]; user entered %u.\n", bigstep);	return 1;
 	}
 	wsize = num_b>>2;	// bitmap word has 2*num_b bits and num_b>>2 bytes
 	/*
@@ -1423,6 +1610,10 @@ based on iteration count versus PM1_S1_PROD_BITS as computed from the B1 bound, 
 	sprintf(cbuf,"Using Bigstep %u, pairing-window multiplicity M = %u: Init M*%u = %u [base^(A^(b^2)) %% n] buffers for Stage 2...\n",bigstep,m,num_b,m*num_b);
 	mlucas_fprint(cbuf,pm1_standlone+1);
 	// [a] Generate set of precomputed buffers A^(b^2) (A = s1 residue stored in pow[]) for b-values corr. to our choice of D:
+	// v21: keep a packed copy of the stage 1 residue A for the checkpoint ladder check (pow[] holds A, pure-int, here):
+	if(s2chk_A) free((void *)s2chk_A);
+	s2chk_A = (uint64 *)calloc(nlimb+1, sizeof(uint64));	ASSERT(s2chk_A != 0x0, "calloc of stage 2 check residue copy failed!");
+	convert_res_FP_bytewise(pow, (uint8*)s2chk_A, n, p, 0x0,0x0,0x0);
 	memcpy(buf[0] ,pow,nbytes);	// b[0] = 1 --> Copy of A^1 into buf[0]
 	memcpy(mult[0],pow,nbytes);	// Another copy of A^1 into mult[0][] - this will hold ascending odd-square powers A^1,9,25,...
 	memcpy(mult[1],pow,nbytes);	// A third copy of A^1 into mult[1][] - this will end up holding A^8 in fwd-FFTed form:
@@ -1503,10 +1694,10 @@ fprintf(stderr,"#1: vec1 = A^+1 checksums = %" PRIu64 ",%" PRIu64 ",%" PRIu64 ";
 		Res35m1 = mi64_div_by_scalar64(vec2,two35m1,nlimb,0x0);
 		Res36m1 = mi64_div_by_scalar64(vec2,two36m1,nlimb,0x0);
 		// Write inverse to savefile:
-		fp = mlucas_fopen(inv_file, "wb");
+		fp = mlucas_fopen_atomic(inv_file, "wb");	// v21: atomic-replace, as for the .s2 checkpoint below
 		if(fp) {
 			write_ppm1_savefiles(inv_file,p,n,fp, 0ull, (uint8*)vec2,Res64,Res35m1,Res36m1, 0x0,0x0,0x0,0x0);
-			fclose(fp);	fp = 0x0;
+			close_savefile(inv_file,fp);	fp = 0x0;
 		} else {
 			snprintf(cbuf, sizeof(cbuf), "ERROR: unable to open restart file %s for write of checkpoint data.\n",inv_file);
 			mlucas_fprint(cbuf,pm1_standlone+1);	ASSERT(0,cbuf);
@@ -1743,6 +1934,16 @@ MME = 0;
 		//                                                                    vvvvvvvv
 		ierr = func_mod_square(buf[i], 0x0, n, 0,1, 4ull + (uint64)(mode_flag - (i==0)), p, scrnFlag,&tdif2, FALSE, 0x0); if(ierr) nerr |= 1<<ierr;
 	}	ASSERT(nerr == 0, "fwdFFT of buf[] entries returns error!");
+	/* v21: The buf[] tables never change from here on, so checksum each now; checkpoints re-verify a rotating 1/16
+	of them (a full pass streams the whole table set - tens of GB at 100M-digit exponents), or all of them when the
+	periodic-check clock is set to "every checkpoint". Also allocate the scratch array the ladder check needs: */
+	if(bufsum) free((void *)bufsum);
+	bufsum = (uint64 *)calloc(m*num_b, sizeof(uint64));	ASSERT(bufsum != 0x0, "calloc of stage 2 buffer checksums failed!");
+	for(i = 0; i < (int)(m*num_b); i++) bufsum[i] = pm1_s2_checksum((uint64 *)buf[i], nbytes>>3);
+	if(s2chk_ptmp) { free((void *)s2chk_ptmp); s2chk_ptmp = s2chk = 0x0; }
+	s2chk_ptmp = ALLOC_DOUBLE(s2chk_ptmp, npad);	ASSERT(s2chk_ptmp != 0x0, "alloc of stage 2 check scratch array failed!");
+	s2chk = ALIGN_DOUBLE(s2chk_ptmp);
+	s2chk_round = 0; s2chk_have = 0; s2chk_tlast = getRealTime(); s2chk_tdur = 0.0;
 
 	// Accumulate the cycle count in a floating double on each pass to avoid problems
 	// with integer overflow of the clock() result, if clock_t happens to be 32-bit int on the host platform:
@@ -1761,7 +1962,7 @@ MME = 0;
 	savefile[0] = ((MODULUS_TYPE == MODULUS_TYPE_MERSENNE) ? 'p' : 'f');
 	strcat(savefile, ".s2");
 	// [From the above p-1 savefile schema] 3. On entry, S2 checks for existence of ".s2" savefile:
-	fp = mlucas_fopen(savefile,"r");
+	fp = mlucas_fopen(savefile,"rb");	// v21: the .s2 savefile is binary (written "wb"); text mode mangles it on Windows
 	// o If exists, read nsquares field into uint64 qlo, mask off high byte (which stores the value of any relocation-prime
 	// psmall used for stage 2), compare vs original-assignment B2_start read (or inferred, as B2_start = B1) from worktodo entry:
 	if(fp) {												// G-check residue fields all set NULL in this call:
@@ -1789,8 +1990,17 @@ MME = 0;
 			}
 			mlucas_fprint(cbuf,pm1_standlone+1);
 			restart = TRUE;
-			if(qlo >= B2)	// qlo >= S2 upper limit - nothing to do but proceed to gcd
+			// The stage 2 loop runs not to B2 but to qhi = B2 + m*bigstep (see below), to process the primes just below
+			// B2 still pending in the pairing window, and its periodic checkpoints can land anywhere in [B2,qhi). Only
+			// a checkpoint at or past qhi is from a completed stage 2; any earlier one takes the restart path below:
+			if(qlo >= B2 + (uint64)m*bigstep) {	// qlo >= S2 loop upper limit - nothing to do but proceed to gcd
+				snprintf(cbuf,sizeof(cbuf), "INFO: %s savefile q[%" PRIu64 "] >= B2 + M*D[%" PRIu64 "] ... stage 2 for this interval is complete; proceeding to GCD of the stage 2 residue.\n",func,qlo,B2 + (uint64)m*bigstep);
+				mlucas_fprint(cbuf,pm1_standlone+1);
+				// k is used as a scratch variable by the MULTITHREAD setup code above, so (re)zero the
+				// bigstep-block counters to make the ensuing "#blocks/#modmul" summary print accurate:
+				k = k0 = 0;
 				goto S2_RETURN;
+			}
 		}
 	}
 
@@ -2111,7 +2321,7 @@ MME = 0;
 	*/
 	nerr = 0;
 	// Oct 2021: extend qhi by several times D to make sure we don't orphan any unpaired-primes just below B2:
-	qhi = (B2 + m*bigstep);
+	qhi = B2 + (uint64)m*bigstep;	// Widen before multiplying: m*bigstep in uint32 arithmetic can wrap
 	for(q = qlo; q < qhi; q += bigstep)
 	{
 		// Only start actual 0-interval and extended-window pairing when q hits q0:
@@ -2499,6 +2709,81 @@ MME = 0;
 			ierr = func_mod_square(a, 0x0, n, 0,1, 8ull, p, scrnFlag,&tdif2, FALSE, 0x0);
 			arrtmp[nlimb-1] = 0ull;
 			convert_res_FP_bytewise(a, (uint8*)arrtmp, n, p, &Res64, &Res35m1, &Res36m1);
+		#ifdef MLUCAS_FAULT_INJECT
+			/* Test-only fault injector for stage 2 (cf. the stage 1 one in Mlucas.c): at the first checkpoint whose q reaches
+			$MLUCAS_FAULT_S2_Q, add 1.0 to element 0 of the ladder value mult[0] ("ladder"), of table entry buf[1] ("table")
+			or of the accumulator pow[] ("accum", which nothing can catch - the documented gap). Fires once per process: */
+			{
+				static int fi_done = 0; const char *fi_what = getenv("MLUCAS_FAULT_S2"), *fi_q = getenv("MLUCAS_FAULT_S2_Q");
+				if(fi_what && fi_q && !fi_done && (q+bigstep) >= strtoull(fi_q,0x0,10)) {
+					fi_done = 1;
+					if(!strcmp(fi_what,"ladder")) mult[0][0] += 1.0;
+					else if(!strcmp(fi_what,"table")) buf[1][0] += 1.0;
+					else if(!strcmp(fi_what,"accum")) { pow[0] += 1.0; memcpy(a,pow,nbytes); ierr = func_mod_square(a, 0x0, n, 0,1, 8ull, p, scrnFlag,&tdif2, FALSE, 0x0); arrtmp[nlimb-1] = 0ull; convert_res_FP_bytewise(a, (uint8*)arrtmp, n, p, &Res64, &Res35m1, &Res36m1); }
+					snprintf(cbuf,sizeof(cbuf), "FAULT INJECTION: stage 2 %s perturbed at q = %" PRIu64 ".\n",fi_what,q+bigstep);
+					mlucas_fprint(cbuf,pm1_standlone+1);
+				}
+			}
+		#endif
+			/* v21: Stage 2 exact checks. There is no algebraic invariant for the accumulator itself (a product of
+			differences of powers), so it gets sanity tests only; the two *inputs* every later term is built from -
+			the A^((kD)^2) ladder and the static buf[] tables - have closed forms and are checked exactly. All three
+			abort on failure: the .s2 checkpoint on disk is intact, and a restart rebuilds ladder and tables from
+			the stage 1 residue and resumes the accumulator from the file.
+			[1] Accumulator: never zero (every term is a nonzero difference mod N... a zero would mean a term was
+			    exactly 0 mod N, i.e. a factor was found by the ladder hitting a table entry, probability ~1/N),
+			    and never identical to the previous checkpoint's value: */
+			if(mi64_iszero(arrtmp, nlimb)) {
+				snprintf(cbuf,sizeof(cbuf), "ERROR: %s stage 2 accumulator is identically zero at q = %" PRIu64 " - not a possible value; memory corruption or a broken build. Aborting; the .s2 checkpoint is intact and a restart resumes from it.\n",PSTRING,q+bigstep);
+				mlucas_fprint(cbuf,pm1_standlone+1); ASSERT(0,cbuf);
+			}
+			if(s2chk_have && Res64 == s2chk_r64 && Res35m1 == s2chk_r35 && Res36m1 == s2chk_r36) {
+				snprintf(cbuf,sizeof(cbuf), "ERROR: %s stage 2 accumulator did not change over the checkpoint interval ending at q = %" PRIu64 " - the run is not advancing (stuck data or a broken build). Aborting; the .s2 checkpoint is intact.\n",PSTRING,q+bigstep);
+				mlucas_fprint(cbuf,pm1_standlone+1); ASSERT(0,cbuf);
+			}
+			s2chk_have = 1; s2chk_r64 = Res64; s2chk_r35 = Res35m1; s2chk_r36 = Res36m1;
+			/* [2] Static tables: a rotating 1/16 of buf[] per checkpoint, all of them when JacobiCheckHours = 0: */
+			{
+				uint32 nb = m*num_b, per = (JACOBI_CHECK_HOURS == 0.0) ? nb : (nb + 15)/16, lo = s2chk_round*per, hi = MIN(nb, lo+per);
+				for(i = lo; i < (int)hi; i++) {
+					if(pm1_s2_checksum((uint64 *)buf[i], nbytes>>3) != bufsum[i]) {
+						snprintf(cbuf,sizeof(cbuf), "ERROR: %s stage 2 table entry %u of %u fails its checksum at q = %" PRIu64 " - the precomputed A^(b^2) buffers have been corrupted in memory. Aborting; the .s2 checkpoint is intact and a restart rebuilds the tables.\n",PSTRING,i,nb,q+bigstep);
+						mlucas_fprint(cbuf,pm1_standlone+1); ASSERT(0,cbuf);
+					}
+				}
+				s2chk_round = (hi >= nb) ? 0 : s2chk_round+1;
+			}
+		  #if !USE_PP1_MULTS	// The PP1 path keeps the Lucas value A^(kD) + A^-(kD) in mult[0], and allocates no s2chk_A
+			/* [3] Ladder: recompute A^((kD)^2) from the stage 1 residue (packed form kept in vec1[]) by the same
+			two-step modpow the stage 2 setup uses - D^2 first, then k^2 - forward-FFT it as the loop does, and require
+			the result to be bit-identical to mult[0]. Same integer, same carry normalisation, same FFT, so it is.
+			~130 modmuls, so it rides the periodic-check clock (JacobiCheckHours, 0 = every checkpoint) with the
+			100x-previous-duration guard: */
+			if(JACOBI_CHECK && (JACOBI_CHECK_HOURS == 0.0 || (getRealTime() - s2chk_tlast) >= MAX(JACOBI_CHECK_HOURS*3600.0, 100.0*s2chk_tdur))) {
+				double t0 = getRealTime();
+				int jd, jp, mism = 0;
+				convert_res_bytewise_FP((uint8*)s2chk_A, s2chk, n, p);	// s2chk = A, pure-int
+				modpow(s2chk, a, TRUE , (uint64)bigstep*bigstep, func_mod_square, p, n, scrnFlag,&tdif2);	// s2chk = A^(D^2)
+				modpow(s2chk, a, FALSE, (uint64)k*k, func_mod_square, p, n, scrnFlag,&tdif2);			// s2chk = A^((kD)^2)
+				ierr = func_mod_square(s2chk, 0x0, n, 0,1, 4ull + 1ull, p, scrnFlag,&tdif2, FALSE, 0x0);	// fwd-FFT, as [1b] does for mult[0]
+				s2chk_tdur = getRealTime() - t0; s2chk_tlast = getRealTime();
+				/* Compare the n data words only, not all npad: with array padding on (FFT length > 32K) nothing above
+				writes the padding slots of s2chk[], while those of mult[0] are whatever its source array held, so a
+				whole-array compare can fail on a correct ladder (seen on the second p-1 assignment in one process): */
+				for(jd = 0; jd < n && !mism; jd++) {
+					jp = jd + ( (jd >> DAT_BITS) << PAD_BITS );	// padded-array index of data word jd
+					mism = (memcmp(s2chk + jp, mult[0] + jp, sizeof(double)) != 0);
+				}
+				if(ierr || mism) {
+					snprintf(cbuf,sizeof(cbuf), "ERROR: %s stage 2 ladder check FAILED at q = %" PRIu64 " (k = %u): A^((kD)^2) recomputed from the stage 1 residue differs from the running value - every term since the last passing check is suspect. Aborting; the .s2 checkpoint is intact and a restart rebuilds the ladder.\n",PSTRING,q+bigstep,k);
+					mlucas_fprint(cbuf,pm1_standlone+1); ASSERT(0,cbuf);
+				}
+				snprintf(cbuf,sizeof(cbuf), "Stage 2 ladder check passed at q = %" PRIu64 " (k = %u, %.1f sec).\n",q+bigstep,k,s2chk_tdur);
+				mlucas_fprint(cbuf,pm1_standlone+scrnFlag);
+			}
+		  #else
+			(void)s2chk_tlast; (void)s2chk_tdur;
+		  #endif
 		  #ifdef RTIME
 			clock2 = getRealTime();	*tdiff = clock2 - clock1;	clock1 = clock2;
 		  #endif
@@ -2513,12 +2798,18 @@ MME = 0;
 				, 1000*get_time(*tdiff)/(nmodmul - nmodmul_save), Res64, AME, MME);
 			mlucas_fprint(cbuf,pm1_standlone+scrnFlag);
 			*tdiff = MME = 0.0;	// Reset timer and maxerr at end of each iteration interval
-			fp = mlucas_fopen(savefile, "wb");
+			// v21: _atomic: the .s2 checkpoint has no secondary copy standing behind it - unlike the p/q
+			// residue savefiles, where a corrupt primary is detected and the secondary used instead - so
+			// truncating it in place made every checkpoint write a window in which the *only* record of
+			// stage-2 progress on disk was a partially-written file. Killing a run in that window destroyed
+			// the last good checkpoint and cost the whole of stage 2 so far. Stage the write in a scratch
+			// file and rename it over the target, which is then never seen in a partial state:
+			fp = mlucas_fopen_atomic(savefile, "wb");
 			if(fp) {
 				// q won't get += bigstep until we loop, so here, (q + bigstep) is the q-value corr. to just-incremented k.
 				// Also write any relocation-prime psmall into high bit of the resulting nsquares field:
 				write_ppm1_savefiles(savefile,p,n,fp, ((uint64)psmall<<56) + q + bigstep, (uint8*)arrtmp,Res64,Res35m1,Res36m1, 0x0,0x0,0x0,0x0);
-				fclose(fp);	fp = 0x0;
+				close_savefile(savefile,fp);	fp = 0x0;
 			} else {
 				snprintf(cbuf, sizeof(cbuf), "ERROR: unable to open restart file %s for write of checkpoint data.\n",savefile);
 				mlucas_fprint(cbuf,pm1_standlone+1);	ASSERT(0,cbuf);
@@ -2553,7 +2844,9 @@ S2_RETURN:
 #endif
 	// (k - k0) = #bigstep-blocks (passes thru above loop) used in stage 2; np + ns + 2*(k - k0) = #modmul:
 	nmodmul = np + ns + 2*(k - k0);	// This is actually redundant, but just to spell it out
-	snprintf(cbuf,STR_MAX_LEN*2,"M = %2u: #buf = %4u, #pairs: %u, #single: %u (%5.2f%% paired), #blocks: %u, #modmul: %u\n",m,m*num_b,np,ns,100.0*2*np/(2*np+ns),k-k0,nmodmul);
+	// Note the (2*np+ns) guard: on the 'savefile q >= B2 + M*D, nothing left to do' early-return above we never
+	// entered the bigstep loop, so np = ns = 0 and the %-paired figure would otherwise print as nan:
+	snprintf(cbuf,sizeof(cbuf),"M = %2u: #buf = %4u, #pairs: %u, #single: %u (%5.2f%% paired), #blocks: %u, #modmul: %u\n",m,m*num_b,np,ns,(2*np+ns) ? 100.0*2*np/(2*np+ns) : 0.0,k-k0,nmodmul);
 	mlucas_fprint(cbuf,pm1_standlone+1);
 #ifndef PM1_STANDALONE
 
@@ -2598,6 +2891,9 @@ ERR_RETURN:
 	free((void *)buf); buf = 0x0;
 	free((void *)b); b = 0x0;
 	free((void *)map); map = 0x0;
+	if(bufsum) { free((void *)bufsum); bufsum = 0x0; }	// v21: stage 2 check data
+	if(s2chk_A) { free((void *)s2chk_A); s2chk_A = 0x0; }
+	if(s2chk_ptmp) { free((void *)s2chk_ptmp); s2chk_ptmp = s2chk = 0x0; }
   #ifdef MULTITHREAD
 	if(tpool) { threadpool_free(tpool); tpool = 0x0; }	// Join+free the Stage-2 worker pool so it does not linger after this call
 	free((void *)thr_ret ); thr_ret  = 0x0;

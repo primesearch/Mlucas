@@ -3409,7 +3409,10 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 		#ifndef COMPILER_TYPE_GCC
 			ASSERT(NTHREADS == 1, "Multithreading currently only supported for GCC builds!");
 		#endif
-			if(sc_arr) { free((void *)sc_arr); }
+			// Must NULL the pointer as well as freeing it: ALLOC_VEC_DBL is a realloc, so leaving the
+			// freed value in place made the next line realloc an already-freed block (a double free).
+			// Only reachable when a later init-mode call asks for more threads than an earlier one.
+			if(sc_arr) { free((void *)sc_arr); sc_arr = 0x0; }
 			// 126 slots for DFT-63 data, 22 for DFT-7,9 consts and DFT-7 pads, 4 to allow for alignment = 152:
 			sc_arr = ALLOC_VEC_DBL(sc_arr, 152*max_threads);	if(!sc_arr){ sprintf(cbuf, "ERROR: unable to allocate sc_arr!.\n"); fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf); }
 			sc_ptr = ALIGN_VEC_DBL(sc_arr);
@@ -3451,6 +3454,14 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 				VEC_DBL_INIT(cc3m1, c3m1);	VEC_DBL_INIT(ss3, s3);
 				VEC_DBL_INIT(cc4  , c4  );	VEC_DBL_INIT(ss4, s4);
 			/* Move on to next thread's local store */
+				// *** two,one must be advanced here along with everything else: without this, all
+				// max_threads passes of this loop wrote 2.0/1.0 into thread 0's pair of slots and
+				// left threads 1..N-1 with whatever ALLOC_VEC_DBL returned (0.0 in practice).
+				// 'two' is a live operand of the FMA form of SSE2_RADIX_07_DFT below, so every
+				// carry thread but thread 0 computed a garbage radix-63 DFT in any build that
+				// defines USE_AVX2 (i.e. AVX2, AVX-512, ARMv8) - the radix1008/radix4032
+				// multithreaded wrong-residue/roundoff-halt bug. ***
+				two   += 152;			one += 152;
 				cc1   += 152;			dc0 += 152;
 				ss1   += 152;			ds0 += 152;
 				cc2   += 152;			dc1 += 152;
@@ -3660,7 +3671,10 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 		#ifndef COMPILER_TYPE_GCC
 			ASSERT(NTHREADS == 1, "Multithreading currently only supported for GCC builds!");
 		#endif
-			if(sc_arr) { free((void *)sc_arr); }
+			// Must NULL the pointer as well as freeing it: ALLOC_VEC_DBL is a realloc, so leaving the
+			// freed value in place made the next line realloc an already-freed block (a double free).
+			// Only reachable when a later init-mode call asks for more threads than an earlier one.
+			if(sc_arr) { free((void *)sc_arr); sc_arr = 0x0; }
 			// 126 slots for DFT-63 data, 22 for DFT-7,9 consts and DFT-7 pads, 4 to allow for alignment = 152:
 			sc_arr = ALLOC_VEC_DBL(sc_arr, 152*max_threads);	if(!sc_arr){ sprintf(cbuf, "ERROR: unable to allocate sc_arr!.\n"); fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf); }
 			sc_ptr = ALIGN_VEC_DBL(sc_arr);
@@ -3702,6 +3716,14 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 				VEC_DBL_INIT(cc3m1, c3m1);	VEC_DBL_INIT(ss3, s3);
 				VEC_DBL_INIT(cc4  , c4  );	VEC_DBL_INIT(ss4, s4);
 			/* Move on to next thread's local store */
+				// *** two,one must be advanced here along with everything else: without this, all
+				// max_threads passes of this loop wrote 2.0/1.0 into thread 0's pair of slots and
+				// left threads 1..N-1 with whatever ALLOC_VEC_DBL returned (0.0 in practice).
+				// 'two' is a live operand of the FMA form of SSE2_RADIX_07_DFT below, so every
+				// carry thread but thread 0 computed a garbage radix-63 DFT in any build that
+				// defines USE_AVX2 (i.e. AVX2, AVX-512, ARMv8) - the radix1008/radix4032
+				// multithreaded wrong-residue/roundoff-halt bug. ***
+				two   += 152;			one += 152;
 				cc1   += 152;			dc0 += 152;
 				ss1   += 152;			ds0 += 152;
 				cc2   += 152;			dc1 += 152;
@@ -3892,7 +3914,10 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 		#ifndef COMPILER_TYPE_GCC
 			ASSERT(NTHREADS == 1, "Multithreading currently only supported for GCC builds!");
 		#endif
-			if(sc_arr) { free((void *)sc_arr); }
+			// Must NULL the pointer as well as freeing it: ALLOC_VEC_DBL is a realloc, so leaving the
+			// freed value in place made the next line realloc an already-freed block (a double free).
+			// Only reachable when a later init-mode call asks for more threads than an earlier one.
+			if(sc_arr) { free((void *)sc_arr); sc_arr = 0x0; }
 			sc_arr = ALLOC_VEC_DBL(sc_arr, 0x32*max_threads);	if(!sc_arr){ sprintf(cbuf, "ERROR: unable to allocate sc_arr!.\n"); fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf); }
 			sc_ptr = ALIGN_VEC_DBL(sc_arr);
 			ASSERT(((intptr_t)sc_ptr & 0x3f) == 0, "sc_ptr not 64-byte aligned!");
@@ -4297,7 +4322,10 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 		#ifndef COMPILER_TYPE_GCC
 			ASSERT(NTHREADS == 1, "Multithreading currently only supported for GCC builds!");
 		#endif
-			if(sc_arr) { free((void *)sc_arr); }
+			// Must NULL the pointer as well as freeing it: ALLOC_VEC_DBL is a realloc, so leaving the
+			// freed value in place made the next line realloc an already-freed block (a double free).
+			// Only reachable when a later init-mode call asks for more threads than an earlier one.
+			if(sc_arr) { free((void *)sc_arr); sc_arr = 0x0; }
 			sc_arr = ALLOC_VEC_DBL(sc_arr, 0x32*max_threads);	if(!sc_arr){ sprintf(cbuf, "ERROR: unable to allocate sc_arr!.\n"); fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf); }
 			sc_ptr = ALIGN_VEC_DBL(sc_arr);
 			ASSERT(((intptr_t)sc_ptr & 0x3f) == 0, "sc_ptr not 64-byte aligned!");

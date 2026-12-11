@@ -417,20 +417,12 @@ me at: heber.tomer@gmail.com
 		}
 
 		if(pSetThreadGroupAffinity && pGetActiveProcessorGroupCount && pGetActiveProcessorCount) {
-			// Windows 7 / Server 2008 R2 and later: walk the processor groups to turn the flat logical-core
-			// index i into a (group, in-group processor) pair, since groups need not all be the same size.
-			DWORD proc = (DWORD)i;
-			const WORD group_count = pGetActiveProcessorGroupCount();
+			// Windows 7 / Server 2008 R2 and later: turn the flat logical-core index i into a (group,
+			// in-group processor) pair, since groups need not all be the same size. The same mapping is
+			// used by the CPU-topology report in util.c, which must agree with where threads really go:
 			WORD group;
-
-			for (group = 0; group < group_count; ++group) {
-				const DWORD count = pGetActiveProcessorCount(group);
-
-				if (proc < count) {
-					break;
-				}
-				proc -= count;
-			}
+			DWORD proc;
+			win_cpu_to_group((uint32)i, &group, &proc);
 
 		  #if THREAD_POOL_DEBUG
 			printf("Setting affinity of worker thread id %u to logical core %d (group %u, processor %u)\n", my_id, i, (unsigned)group, (unsigned)proc);
@@ -823,6 +815,11 @@ me at: heber.tomer@gmail.com
 	}
 
 
+/* Callers must pass the run's thread count (NTHREADS), not the number of carry tasks they intend
+to dispatch. Each radix*_ditN_cy_dif1 routine caches the returned pointer for the life of the
+process, so replacing the pool because one radix wanted a different worker count would leave every
+other routine holding a freed pointer. The task count is independent of the pool size: more workers
+than tasks simply leaves some idle, and fewer makes the blocking enqueue wait. */
 struct threadpool* carry_threadpool_get(int num_threads, int num_cores)
 {
 	static struct threadpool *pool = 0x0;
