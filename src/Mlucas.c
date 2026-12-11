@@ -1715,6 +1715,30 @@ READ_RESTART_FILE:
 			ASSERT((itmp64 >>  8) < n                , "Return value of shift_word(): unpadded-array-index out of range!");
 			ASSERT((itmp64 & 255) < ceil((double)p/n), "Return value of shift_word(): bit-in-array-word value out of range!");
 		}
+		/* Mersenne-PRP: the seed is a user-settable base < 2^32, but both branches above store it as one un-normalized
+		double - a[0] = iseed, or shift_word()'s iseed * 2^(bit offset in word) - and b[0] = d[0] = PRP_BASE likewise.
+		The rounding error of that single un-normalized word, once weighted and squared, can exceed 0.5 unless the base is
+		small: depending on the shift this gives a silent wrong residue for bases as small as 1001, or a roundoff error,
+		and a b[0] wider than its FFT word trips convert_res_FP_bytewise() at the first checkpoint. So rebuild all three
+		from the packed-integer seed with the balanced-digit conversion a restart uses: a[] shifted, b[] and d[] unshifted: */
+		if(TEST_TYPE == TEST_TYPE_PRP && MODULUS_TYPE == MODULUS_TYPE_MERSENNE) {
+			j = (p+63)>>6;
+			mi64_clear(arrtmp, j);	arrtmp[0] = PRP_BASE;	// convert_res_bytewise_FP applies RES_SHIFT to its input in place
+			memset(a, 0, npad*sizeof(double));
+			i = convert_res_bytewise_FP((uint8 *)arrtmp, a, n, p);
+			ASSERT(i, "convert_res_bytewise_FP failed on PRP seed!");
+			// Leave the digits unweighted: mers_mod_square() applies the forward DWT weights on entry.
+			if(b) {
+				const uint64 shift_save = RES_SHIFT;	RES_SHIFT = 0ull;
+				mi64_clear(arrtmp, j);	arrtmp[0] = PRP_BASE;
+				memset(b, 0, npad*sizeof(double));
+				i = convert_res_bytewise_FP((uint8 *)arrtmp, b, n, p);
+				RES_SHIFT = shift_save;
+				ASSERT(i, "convert_res_bytewise_FP failed on Gerbicz-check PRP seed!");
+				if(d) memcpy(d, b, npad*sizeof(double));
+				s1 = sum64(b_uint64_ptr, n); s2 = s3 = s1;	// Init triply-redundant checksum of G-checkproduct, as on restart
+			}
+		}
 	} else if(DO_GCHECK) {
 		if(MODULUS_TYPE == MODULUS_TYPE_FERMAT && TEST_TYPE == TEST_TYPE_PRIMALITY && !INTERACT) {	// Allow shift in timing-test mode
 			ASSERT(RES_SHIFT == 0ull, "Shifted residues unsupported for Pépin test with Gerbicz check!\n");
