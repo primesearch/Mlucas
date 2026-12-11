@@ -5630,9 +5630,13 @@ int 	convert_res_bytewise_FP(const uint8 ui64_arr_in[], double a[], int n, const
 		ASSERT(p % 8 == 0,"convert_res_bytewise_FP: p % 8 == 0");
 	}
 	nbytes = (p + 7)/8;
-	// Apply the circular shift:
+	/* Apply the circular shift. Pass the p-bit limb count (p+63)>>6 also in the Fermat-mod case, as convert_res_FP_bytewise()
+	does: mi64_shlc() does not mask the limb above bit p (its high-word mask is 0 for p == 0 (mod 64)), so with the extra limb
+	the off-shifted high bits were left there and absorbed the borrow of any underflowing (mod Fm) subtract, which skipped the
+	underflow correction and left the low p bits - all that the conversion below reads - 1 too small (mod Fm). Bit p itself
+	can only be set for the final Pépin residue of a Fermat prime, and is never read below (nbytes = p/8) in any event: */
 	uint32 is_ferm = (MODULUS_TYPE == MODULUS_TYPE_FERMAT);
-	mi64_shlc((uint64*)ui64_arr_in, (uint64*)ui64_arr_in, p, RES_SHIFT, (p+63+is_ferm)>>6, is_ferm);
+	mi64_shlc((uint64*)ui64_arr_in, (uint64*)ui64_arr_in, p, RES_SHIFT, (p+63)>>6, is_ferm);
 	const uint64*x64 = (const uint64*)ui64_arr_in;
 
 	/* Vector length a power of 2? */
