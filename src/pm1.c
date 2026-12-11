@@ -386,7 +386,8 @@ uint32 compute_pm1_s1_product(const uint64 p) {
 	one B1 is not interchangeable with any other, so we resume that exact Stage 1 rather than silently recomputing at a
 	different B1. To instead start a fresh run at a different B1, delete this exponent's p-1 savefiles first. (If no
 	run is in progress, a savefile at another B1 is left over from an earlier run, and is ignored and overwritten.) */
-	len = read_pm1_s1_prod(savefile, p, &PM1_S1_PROD_BITS, &PM1_S1_PRODUCT, &PM1_S1_PROD_RES64);
+	// Not for a command-line (INTERACT) run, which keeps no savefiles; its first call here also comes before RESTARTFILE is set:
+	len = INTERACT ? 0 : read_pm1_s1_prod(savefile, p, &PM1_S1_PROD_BITS, &PM1_S1_PRODUCT, &PM1_S1_PROD_RES64);
   #endif
 	// Estimated #bits in the product, from the (possibly-just-adopted) B1; also the from-scratch alloc size below:
 	ln = log(B1); lg = ln*ILG2;	ebits = (uint32)((lg-A)*B1/(ln-A));
@@ -438,7 +439,7 @@ uint32 compute_pm1_s1_product(const uint64 p) {
 		for(i = 0; i < len; i++) { PM1_S1_PROD_RES64 += PM1_S1_PRODUCT[i]; }
   #ifndef PM1_STANDALONE
 		// Write result to savefile:
-		if(!write_pm1_s1_prod(savefile, p, PM1_S1_PROD_BITS, PM1_S1_PRODUCT, PM1_S1_PROD_RES64)) {
+		if(!INTERACT && !write_pm1_s1_prod(savefile, p, PM1_S1_PROD_BITS, PM1_S1_PRODUCT, PM1_S1_PROD_RES64)) {
 			snprintf(cbuf, sizeof(cbuf),"WARN: Unable to write precomputed/bit-reversed Stage 1 prime-powers product to savefile %s.\n",savefile);
 			mlucas_fprint(cbuf,pm1_standlone+1);
 		}
