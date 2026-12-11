@@ -285,6 +285,13 @@ uint32 pm1_check_bounds() {
 		if(B2_start) {
 			if(B2_start > B2) { sprintf(cbuf,"P-1 Stage 2 starting bound [= %" PRIu64 "] must be less than or equal to Stage 2 bound [= %" PRIu64 "].\n",B2_start,B2); break; }
 			if(B1 > B2) { sprintf(cbuf,"P-1 Stage 2 bound [= %" PRIu64 "] must be greater than or equal to that of Stage 1 [= %u].\n",B2,B1); break; }
+			// Stage 1 covers every prime below B1, so a lower Stage 2 start adds nothing - and one below 2*bigstep would
+			// wrap the qlo-underflow buffer count in pm1_stage2() to ~2^32 (e.g. B2_start = 1 from a worktodo entry, or
+			// from a B1 below 10000 that was raised above, after B2_start had been set from it):
+			if(B2_start < B1) {
+				sprintf(cbuf,"P-1 Stage 2 starting bound [= %" PRIu64 "] is below the Stage 1 bound [= %u]; starting Stage 2 at B1.\n",B2_start,B1); mlucas_fprint(cbuf,pm1_standlone+1);
+				B2_start = B1;
+			}
 		} else if(B2) {	// Stage 2 takes off where Stage 1 left off
 			if(B1 > B2) { sprintf(cbuf,"P-1 Stage 2 bound [= %" PRIu64 "] set nonzero but < Stage 1 bound [= %u] ... no Stage 2 will be run.\n",B2,B1); }
 			B2_start = B1;
@@ -1133,7 +1140,7 @@ based on iteration count versus PM1_S1_PROD_BITS as computed from the B1 bound, 
 		// ensure result m satisfies q0 < (m/2+1)*bigstep (note strictly less-than!) and using PM1_S2_NBUF = m*num_b:
 		tmp = (q0/(uint64)bigstep - 1)<<1;	// tmp holds m_max as a uint64
 		// For this condition to be hit implies q0 quite small, but makes sure resulting m is 32-bit anyway:
-		if((uint64)m < tmp) {
+		if(tmp < 2 || (uint64)m < tmp) {	// tmp < 2 would leave m = tmp-1 zero or wrapped
 			sprintf(cbuf, "Nonsensical value of M_max = %" PRIu64 " in qlo-underflow check ... aborting.",tmp);
 			mlucas_fprint(cbuf,pm1_standlone+1);	ASSERT(0,cbuf);
 		}
