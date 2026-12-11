@@ -1196,16 +1196,8 @@ with the default #threads = 1 and affinity set to logical core 0, unless user ov
 			fprintf(stderr, "PRP-test requires base > 1 and not a power of 2!\n");
 			return ERR_EXPONENT_ILLEGAL;
 		}
-		// ...and coprime to M(p): converting the final residue to b^(N-1) needs the inverse of M(p) (mod b^2), which
-		// otherwise does not exist, and the run would abort in modinv64 after the full test. gcd(b,M(p)) = gcd(b,M(p) mod b),
-		// and 2^p (mod b) != 0 since b is not a power of 2:
-		if(TEST_TYPE == TEST_TYPE_PRP) {
-			uint64 g = gcd64((uint64)PRP_BASE, twopmmodq64(p,(uint64)PRP_BASE) - 1ull);
-			if(g != 1ull) {
-				fprintf(stderr, "PRP-test base %u is not coprime to M%" PRIu64 ": their GCD is %" PRIu64 ", which divides M%" PRIu64 ".\n",PRP_BASE,p,g,p);
-				return ERR_EXPONENT_ILLEGAL;
-			}
-		}
+		// (It must also be coprime to M(p), but a restart continues with the base in its savefile, so that is checked
+		// after the savefile is read; see below.)
 
 		TRANSFORM_TYPE = REAL_WRAPPER;
 		snprintf(PSTRING,sizeof(PSTRING), "M%s", ESTRING);
@@ -1670,6 +1662,23 @@ READ_RESTART_FILE:
 
 	ASSERT(MODULUS_TYPE,"MODULUS_TYPE not set!");
 	ASSERT(MODULUS_TYPE <= MODULUS_TYPE_MAX,"MODULUS_TYPE out of range!");
+
+	// A Mersenne PRP test needs its base b coprime to M(p): converting the final residue to b^(N-1) needs the inverse of
+	// M(p) (mod b^2), which otherwise does not exist, and the run would abort in modinv64 after the full test. Check here,
+	// where the base is final: a restart continues with the base read from its savefile, whatever the assignment says, and
+	// that base is checked neither for shape nor coprimality above. gcd(b,M(p)) = gcd(b,M(p) mod b), and 2^p (mod b) != 0
+	// since b is not a power of 2:
+	if(MODULUS_TYPE == MODULUS_TYPE_MERSENNE && TEST_TYPE == TEST_TYPE_PRP) {
+		if(PRP_BASE < 2 || isPow2(PRP_BASE)) {
+			fprintf(stderr, "PRP-test requires base > 1 and not a power of 2; got base %u.\n",PRP_BASE);
+			return ERR_EXPONENT_ILLEGAL;
+		}
+		uint64 g = gcd64((uint64)PRP_BASE, twopmmodq64(p,(uint64)PRP_BASE) - 1ull);
+		if(g != 1ull) {
+			fprintf(stderr, "PRP-test base %u is not coprime to M%" PRIu64 ": their GCD is %" PRIu64 ", which divides M%" PRIu64 ".\n",PRP_BASE,p,g,p);
+			return ERR_EXPONENT_ILLEGAL;
+		}
+	}
 
 	/* If at the start of a p-1 or primality test, set the initial seed for the run: */
 	ASSERT(TEST_TYPE <= TEST_TYPE_MAX,"Given TEST_TYPE not supported!");
