@@ -116,6 +116,20 @@ jobs:
             # and costs slightly less than 127 did (726k trial divides vs 1.66M).
             (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
         done
+        MODES=( NOSIMD )
+        if [[ $HOSTTYPE == aarch64 ]]; then
+            MODES+=( ASIMD )
+        else
+            MODES+=( SSE2 AVX AVX2 )
+            if grep -iq 'avx512' /proc/cpuinfo; then
+                MODES+=( AVX512 )
+            fi
+        fi
+        for mode in "${MODES[@]}"; do
+            cd "../obj_${mode}"
+            for s in tt t; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        done
     - name: Test
       run: |
         set -x -o pipefail
@@ -201,6 +215,11 @@ jobs:
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
         for word in '' {{1..4},n}word; do
             (cd "../obj_mfac${word:+_$word}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+        done
+        for mode in NOSIMD; do
+            cd "../obj_${mode}"
+            for s in tt t; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
         done
         EOF
     - uses: actions/upload-artifact@v7
@@ -289,6 +308,21 @@ jobs:
           for word in '' {{1..4},n}word; do
               (cd "../../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
           done
+          MODES=( NOSIMD )
+          if [[ $HOSTTYPE == aarch64 ]]; then
+              MODES+=( ASIMD )
+          else
+              MODES+=( SSE2 AVX AVX2 )
+              if grep -iq 'avx512' /proc/cpuinfo; then
+                  MODES+=( AVX512 )
+              fi
+          fi
+          cd ..
+          for mode in "${MODES[@]}"; do
+              cd "../obj_${mode}"
+              for s in tt t; do time ./Mlucas -s $s |& tee -a test.log; done
+              for s in tt t; do time ./Mlucas -prp -s $s |& tee -a test.log; done
+          done
       - name: Fermat self-tests F15-F28
         run: |
           set -x -o pipefail
@@ -325,6 +359,7 @@ jobs:
         name: ${{ matrix.os }}_${{ matrix.cc }}_singlethreaded_mlucas
         path: |
           obj*/build.log
+          obj*/test.log
           selftest/*/test.log
           selftest/*/mlucas.cfg
           selftest/*/config-fermat.log
@@ -423,6 +458,20 @@ jobs:
         if [[ $HOSTTYPE == aarch64 ]]; then mode=NOSIMD; else mode=; fi
         for word in '' {{1..4},n}word; do
             (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+        done
+        MODES=( NOSIMD )
+        if [[ $HOSTTYPE == aarch64 ]]; then
+            MODES+=( ASIMD )
+        else
+            MODES+=( SSE2 AVX AVX2 )
+            if grep -iq 'avx512' /proc/cpuinfo && [[ -d ../obj_AVX512 ]]; then
+                MODES+=( AVX512 )
+            fi
+        fi
+        for mode in "${MODES[@]}"; do
+            cd "../obj_${mode}"
+            for s in tt t; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
         done
         EOF
     - uses: actions/upload-artifact@v7
@@ -529,6 +578,9 @@ jobs:
         cd obj_avx512_knl
         for s in tt t; do
           "../$SDE_DIR/sde64" -knl -- ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
+        done
+        for s in tt t; do
+          "../$SDE_DIR/sde64" -knl -- ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
         done
     - name: Mfactor self-test under emulated Knights Landing
       run: |
@@ -793,6 +845,20 @@ jobs:
         for word in '' {{1..4},n}word; do
             (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
         done
+        MODES=( NOSIMD )
+        if [[ $HOSTTYPE == arm64 ]]; then
+            MODES+=( ASIMD )
+        else
+            MODES+=( SSE2 AVX AVX2 )
+            if (( $(sysctl -n hw.optional.avx512f) )); then
+                MODES+=( AVX512 )
+            fi
+        fi
+        for mode in "${MODES[@]}"; do
+            cd "../obj_${mode}"
+            for s in tt t; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+        done
     - uses: actions/upload-artifact@v7
       if: always()
       with:
@@ -867,6 +933,21 @@ jobs:
           for word in '' {{1..4},n}word; do
               (cd "../../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
           done
+          MODES=( NOSIMD )
+          if [[ $HOSTTYPE == arm64 ]]; then
+              MODES+=( ASIMD )
+          else
+              MODES+=( SSE2 AVX AVX2 )
+              if (( $(sysctl -n hw.optional.avx512f) )); then
+                  MODES+=( AVX512 )
+              fi
+          fi
+          cd ..
+          for mode in "${MODES[@]}"; do
+              cd "../obj_${mode}"
+              for s in tt t; do time ./Mlucas -s $s 2>&1 | tee -a test.log; done
+              for s in tt t; do time ./Mlucas -prp -s $s 2>&1 | tee -a test.log; done
+          done
       - name: Fermat self-tests F15-F28
         run: |
           set -x -o pipefail
@@ -881,6 +962,7 @@ jobs:
         name: ${{ matrix.os }}_singlethreaded_mlucas
         path: |
           obj*/build.log
+          obj*/test.log
           selftest/*/test.log
           selftest/*/mlucas.cfg
           selftest/*/config-fermat.log
@@ -1061,6 +1143,26 @@ jobs:
         for word in '' 1word 2word 3word 4word nword; do
             (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
         done
+        MODES=NOSIMD
+        if [ "${{ matrix.arch }}" = aarch64 ]; then
+            MODES="$MODES ASIMD"
+        else
+            MODES="$MODES SSE2"
+            if $CC -dM -E -march=native - </dev/null | grep -q '__AVX__'; then
+                MODES="$MODES AVX"
+            fi
+            if $CC -dM -E -march=native - </dev/null | grep -q '__AVX2__'; then
+                MODES="$MODES AVX2"
+            fi
+            if $CC -dM -E -march=native - </dev/null | grep -q '__AVX512F__' && [ -d ../obj_AVX512 ]; then
+                MODES="$MODES AVX512"
+            fi
+        fi
+        for mode in $MODES; do
+            cd "../obj_${mode}"
+            for s in tt t; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+        done
     - uses: actions/upload-artifact@v7
       if: always()
       with:
@@ -1151,6 +1253,20 @@ jobs:
         if [[ "${{ matrix.os }}" == *-arm ]]; then mode=NOSIMD; else mode=; fi
         for word in '' {{1..4},n}word; do
             (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+        done
+        MODES=( NOSIMD )
+        if [[ "${{ matrix.os }}" == *-arm ]]; then
+            MODES+=( ASIMD )
+        else
+            MODES+=( SSE2 AVX AVX2 )
+            if $CC -dM -E -march=native - </dev/null | grep -q '__AVX512F__'; then
+                MODES+=( AVX512 )
+            fi
+        fi
+        for mode in "${MODES[@]}"; do
+            cd "../obj_${mode}"
+            for s in tt t; do time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
+            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
         done
     - uses: actions/upload-artifact@v7
       if: always()
