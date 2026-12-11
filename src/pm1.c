@@ -1027,7 +1027,9 @@ based on iteration count versus PM1_S1_PROD_BITS as computed from the B1 bound, 
   #endif
 #endif	// #ifdef PM1_STANDALONE
 	const char func[] = "pm1_stage2";
-	char stFlag[STR_MAX_LEN];
+#ifdef PM1_STANDALONE
+	char stFlag[STR_MAX_LEN];	// Only the standalone driver's argv loop uses it
+#endif
 	int retval = 0, i,j,jeven;	// Make i,j signed to allow for downward-running loop indices & loop control
 #if USE_PP1_MULTS
 	int jhi;
