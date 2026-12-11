@@ -131,6 +131,7 @@ int		pm1_gcheck_apply(double d[], double c[], double g2[], double u0[], double g
 			int (*func_mod_square)(double [], int [], int, int, int, uint64, uint64, int, double *, int, double *), int scrnFlag, double *tdiff);
 int		restart_file_valid(const char *fname, const uint64 p, uint8 *arr1, uint8 *arr2);
 uint32	filegrep(const char *fname, const char *find_str, char *p_cstr, uint32 find_before_line_number);
+int	append_result_line(const char *fname, const char *line);
 void	write_fft_debug_data(double a[], int jlo, int jhi);
 
 /* pm1.c: */

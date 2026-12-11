@@ -3594,10 +3594,7 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 				else {
 					snprintf(cbuf,sizeof(cbuf), "If using the manual results submission form at mersenne.org, paste the following JSON-formatted results line:\n%s\n",g_cstr);
 					// v19: Finish with the JSON-formatted result line:
-					fp = mlucas_fopen(OFILE,"a");
-					if(fp) {
-						fprintf(fp,"\n%s",g_cstr); fclose(fp); fp = 0x0;
-					}
+					append_result_line(OFILE,g_cstr);
 				}
 				mlucas_fprint(cbuf,1);
 			}
@@ -3605,10 +3602,7 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 			snprintf(cbuf,sizeof(cbuf),"If using the manual results submission form at mersenne.org, paste the following JSON-formatted results line:\n%s\n",g_cstr);
 			mlucas_fprint(cbuf,1);
 			// Write JSON-formatted result line to results file:
-			fp = mlucas_fopen(OFILE,"a");
-			if(fp) {
-				fprintf(fp,"\n%s",g_cstr); fclose(fp); fp = 0x0;
-			}
+			append_result_line(OFILE,g_cstr);
 		}
 	} else if(TEST_TYPE == TEST_TYPE_PM1) {
 		DO_GCHECK = FALSE;	// v21: the Gerbicz check covers stage 1 only; stage 2's savefile I/O must not look for its product
@@ -3668,10 +3662,7 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 				generate_JSON_report(0,p,n,0ull,NULL,timebuffer, B1,B2,gcd_str,s2_partial, g_cstr);	// g_cstr holds JSONified output
 				snprintf(cbuf,sizeof(cbuf), "If using the manual results submission form at mersenne.org, paste the following JSON-formatted results line:\n%s\n",g_cstr);
 				mlucas_fprint(cbuf,0);
-				fp = mlucas_fopen(OFILE,"a");
-				if(fp) {
-					fprintf(fp,"\n%s",g_cstr); fclose(fp); fp = 0x0;
-				}
+				append_result_line(OFILE,g_cstr);
 			}
 		}
 		// Huge-FFT runs on low-mem systems only allow Stage 1:
@@ -3846,10 +3837,7 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 				generate_JSON_report(0,p,n,0ull,NULL,timebuffer, B1,B2,gcd_str,s2_partial, g_cstr);	// g_cstr holds JSONified output
 				snprintf(cbuf,sizeof(cbuf), "If using the manual results submission form at mersenne.org, paste the following JSON-formatted results line:\n%s\n",g_cstr);
 				mlucas_fprint(cbuf,0);
-				fp = mlucas_fopen(OFILE,"a");
-				if(fp){
-					fprintf(fp,"\n%s",g_cstr); fclose(fp); fp = 0x0;
-				}
+				append_result_line(OFILE,g_cstr);
 			}
 		} else {
 			fprintf(stderr,"User specified low-mem run mode ... no stage 2.\n");
@@ -9003,6 +8991,57 @@ int restart_file_valid(const char *fname, const uint64 p, uint8 *arr1, uint8 *ar
 // Depending on whether the associated integer arg find_before_line_number = 0 or not, the mandatory p_cstr arg will contain a copy of
 // either the first or last-line-before-line-number matching find_str, respectively. If no matches, 0 is returned and p_cstr = '\0'.
 // To find the line number and content of the last occurrence of find_str, period, set find_before_line_number = -1:
+/* Copy a JSON result line to dst (size dlen), leaving out its "timestamp" field and any trailing newline,
+so two reports of the same result compare equal however far apart they were written: */
+static void result_line_sans_timestamp(const char *src, char *dst, size_t dlen)
+{
+	const char *ts = strstr(src, "\"timestamp\":\""), *end = 0x0;
+	size_t k = 0;
+	if(ts) end = strchr(ts + 13, '"');	// closing quote of the timestamp value
+	for( ; *src && k+1 < dlen; src++) {
+		if(ts && src == ts) { src = end ? end : src + strlen(src) - 1; continue; }
+		if(*src == '\n' || *src == '\r') continue;
+		dst[k++] = *src;
+	}
+	dst[k] = '\0';
+}
+
+/* Append a JSON result line to the results file unless that file already holds the same result.
+The line is appended before the assignment is removed from the worktodo file, and a Mersenne LL or PRP
+test does not save its final residue, so a run killed between the two redoes its last checkpoint
+interval on relaunch and reaches the identical result again. Without this check that result went into
+the results file twice. Two lines count as the same result when they are equal apart from the
+timestamp: same exponent, test type, residue, shift count, FFT length, error counts and assignment ID.
+Returns 1 if the line was appended, 0 if it was already present or the file could not be opened or written. */
+int append_result_line(const char *fname, const char *line)
+{
+	static char want[STR_MAX_LEN*4], have[STR_MAX_LEN*4], in[STR_MAX_LEN*4];
+	char msg[STR_MAX_LEN];	// not cbuf: callers format their own message there before calling this and print it after
+	FILE *fptr;
+	result_line_sans_timestamp(line, want, sizeof(want));
+	// A line which fills its STR_MAX_LEN buffer may have been cut short by the writer, e.g. a cofactor-PRP result with long
+	// known factors, losing its trailing "aid" field: two such lines for different assignments could then compare equal.
+	// Do not deduplicate those - append them as before:
+	const int maybe_truncated = (strlen(line) >= STR_MAX_LEN-1);
+	if(*want && !maybe_truncated && (fptr = mlucas_fopen(fname,"r")) != 0x0) {
+		while(fgets(in, sizeof(in), fptr)) {
+			result_line_sans_timestamp(in, have, sizeof(have));
+			if(!strcmp(have, want)) {
+				fclose(fptr);
+				snprintf(msg,sizeof(msg), "INFO: %s already holds this result (a relaunch after the run was stopped before it could update its worktodo file) ... not adding it again.\n",fname);
+				mlucas_fprint(msg,1);
+				return 0;
+			}
+		}
+		fclose(fptr);
+	}
+	fptr = mlucas_fopen(fname,"a");
+	if(!fptr) return 0;
+	int ok = (fprintf(fptr,"\n%s",line) >= 0);
+	ok &= (fclose(fptr) == 0);	// A buffered write can first fail here, e.g. on a full disk
+	return ok;
+}
+
 uint32 filegrep(const char *fname, const char *find_str, char *p_cstr, uint32 find_before_line_number)
 {
 	uint32 curr_line = 0, found_line = 0;
