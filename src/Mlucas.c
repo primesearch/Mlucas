@@ -2406,8 +2406,14 @@ READ_RESTART_FILE:
 	#else
 	  // v19 Gerbicz-checkproduct updates: break iteration loop into subsegments of length ITERS_BETWEEN_GCHECK_UPDATES.
 	  if(DO_GCHECK) {
-		// Only do check-related stuff for full production-run iteration intervals:
-		if(MLUCAS_KEEP_RUNNING && (ihi-ilo) >= ITERS_BETWEEN_GCHECK_UPDATES) {
+		// Do the checkproduct updates whenever the interval crosses an update point, i.e. a multiple of
+		// ITERS_BETWEEN_GCHECK_UPDATES. Testing the interval's length (ihi-ilo >= ITERS_BETWEEN_GCHECK_UPDATES) instead
+		// missed one case: a resume from an interrupt savefile written within ITERS_BETWEEN_GCHECK_UPDATES iterations of
+		// the next checkpoint leaves a short interval that still crosses an update point. It took the partial-interval
+		// branch below, which does no update, yet the check gate further down (ilo/j < ihi/j) still ran the check on the
+		// one-update-short checkproduct, and it failed - or, before the first .G file existed, dropped the assignment.
+		// A short interval is just a single subinterval that is both first and last, which the loop handles (mode_flag 0):
+		if(MLUCAS_KEEP_RUNNING && ilo/ITERS_BETWEEN_GCHECK_UPDATES < ihi/ITERS_BETWEEN_GCHECK_UPDATES) {
 			i = ilo;	tdiff = 0.0;	// Need 2 timers here - tdif2 for the individual func_mod_square calls, accumulate in tdiff
 			while(!ierr && MLUCAS_KEEP_RUNNING && i < ihi) {
 				/* If restart-after-interrupt and thus ilo neither a non-multiple of ITERS_BETWEEN_CHECKPOINTS nor of
