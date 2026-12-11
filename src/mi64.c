@@ -7163,6 +7163,10 @@ uint64 mi64_div_by_scalar64_u2(uint64 x[], uint64 q, uint32 lenu, uint64 y[])	//
 	odd lengths to the scalar variant instead and keep this routine strictly within [0, lenu). Length 2 goes
 	there too: the x86_64 asm loop below gives wrong results for halves of a single word: */
 	if(lenu < 4 || (lenu&1)) return mi64_div_by_scalar64(x,q,lenu,y);
+	/* An even modulus (Algo B below) writes the right-shifted x into y while later iterations still read
+	the original x - for in-place calls (y == x) the upper lane overwrites x[len2] before the lower lane
+	shifts it in. Send those calls to the scalar routine, which supports in-place: */
+	if(y == x && !(q&1)) return mi64_div_by_scalar64(x,q,lenu,y);
 #ifndef YES_ASM
 	uint64 tmp0,tmp1,bw0,bw1;
 #endif
@@ -7506,6 +7510,8 @@ uint64 mi64_div_by_scalar64_u4(uint64 x[], uint64 q, uint32 lenu, uint64 y[])
 	and keep this routine strictly within [0, lenu): */
 	if(lenu < 4 || (lenu&1)) return mi64_div_by_scalar64(x,q,lenu,y);
 	if(lenu&2) return mi64_div_by_scalar64_u2(x,q,lenu,y);
+	// In-place with even modulus: lanes overwrite x words other lanes still need to shift in - see _u2:
+	if(y == x && !(q&1)) return mi64_div_by_scalar64(x,q,lenu,y);
 #ifndef YES_ASM
 	uint32 i0,i1,i2,i3;
 	uint64 tmp0,tmp1,tmp2,tmp3,bw0,bw1,bw2,bw3;
