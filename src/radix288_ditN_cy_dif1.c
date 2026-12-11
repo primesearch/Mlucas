@@ -151,7 +151,7 @@ int radix288_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[]
   #else
 	const int jhi_wrap =  7;
   #endif
-	int NDIVR,i,j,j1,jt,jhi,full_pass,khi,l,outer;
+	int NDIVR,i,j,j1,jt,jhi,full_pass,khi,kcum,l,outer;
   #if !defined(MULTITHREAD) && !defined(USE_SSE2)
 	int j2,jp,ntmp;
   #endif
@@ -433,11 +433,18 @@ int radix288_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[]
 		/* #Chunks ||ized in carry step is ideally a power of 2, so use the largest
 		power of 2 that is <= the value of the global NTHREADS (but still <= MAX_THREADS):
 		*/
+		/* Mersenne-mod (pthreads): the per-thread carry partition below allows unequal spans, so use
+		every thread the caller asked for, as 055ffa8 did for the power-of-2 leading radices. Rounding down
+		to a power of two idled 2 of 6 (or 4 of 12) threads for the whole carry phase. */
+		if(MODULUS_TYPE == MODULUS_TYPE_MERSENNE && CY_UNEQUAL_OK)
+			CY_THREADS = ((uint32)NTHREADS <= (uint32)n_div_nwt) ? NTHREADS : n_div_nwt;
+		else {
 		if(isPow2(NTHREADS))
 			CY_THREADS = NTHREADS;
 		else {
 			i = leadz32(NTHREADS);
 			CY_THREADS = (((uint32)NTHREADS << i) & 0x80000000) >> i;
+		}
 		}
 
 		if(CY_THREADS > MAX_THREADS)
@@ -445,11 +452,13 @@ int radix288_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[]
 		//	CY_THREADS = MAX_THREADS;
 			fprintf(stderr,"WARN: CY_THREADS = %d exceeds number of cores = %d\n", CY_THREADS, MAX_THREADS);
 		}
+		if(!(MODULUS_TYPE == MODULUS_TYPE_MERSENNE && CY_UNEQUAL_OK)) {
 		if(!isPow2(CY_THREADS))		{ WARN(HERE, "CY_THREADS not a power of 2!", "", 1); return(ERR_ASSERT); }
 		if(CY_THREADS > 1)
 		{
 			if(NDIVR    %CY_THREADS != 0) { WARN(HERE, "NDIVR    %CY_THREADS != 0 ... likely more threads than this leading radix can handle.", "", 1); return(ERR_ASSERT); }
 			if(n_div_nwt%CY_THREADS != 0) { WARN(HERE, "n_div_nwt%CY_THREADS != 0 ... likely more threads than this leading radix can handle.", "", 1); return(ERR_ASSERT); }
+		}
 		}
 
 	  #ifdef USE_PTHREAD
@@ -1654,26 +1663,21 @@ int radix288_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[]
 		i.e. the one that n2/RADIX-separated FFT outputs need:
 		*/
 		_bjmodnini = (int *)malloc((CY_THREADS + 1)*sizeof(int));	if(!_bjmodnini){ sprintf(cbuf,"ERROR: unable to allocate array _bjmodnini in %s.\n",func); fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf); }
+		/* Walk the DWT-index recurrence once and snapshot it at each thread's starting j, so threads may
+		own unequal spans (first n_div_nwt%CY_THREADS threads get one extra outer-loop pass of nwt j's).
+		Same values as the old equal-increment construction whenever CY_THREADS divides n_div_nwt. */
 		_bjmodnini[0] = 0;
-		_bjmodnini[1] = 0;
-
-		jhi = NDIVR/CY_THREADS;
-
-		for(j=0; j < jhi; j++)
 		{
-			_bjmodnini[1] -= sw; _bjmodnini[1] = _bjmodnini[1] + ( (-(int)((uint32)_bjmodnini[1] >> 31)) & n);
-		}
-
-		if(CY_THREADS > 1)
-		{
-			for(ithread = 2; ithread <= CY_THREADS; ithread++)
-			{
-				_bjmodnini[ithread] = _bjmodnini[ithread-1] + _bjmodnini[1] - n; _bjmodnini[ithread] = _bjmodnini[ithread] + ( (-(int)((uint32)_bjmodnini[ithread] >> 31)) & n);
+			int kbase_ini = n_div_nwt/CY_THREADS, krem_ini = n_div_nwt%CY_THREADS, jj, bj = 0;
+			for(ithread = 0; ithread < CY_THREADS; ithread++) {
+				int span = (kbase_ini + (ithread < krem_ini)) * nwt;
+				for(jj = 0; jj < span; jj++) { bj -= sw; bj = bj + ( (-(int)((uint32)bj >> 31)) & n); }
+				_bjmodnini[ithread+1] = bj;
 			}
 		}
 		/* Check upper element against scalar value, as precomputed in single-thread mode: */
 		bjmodnini=0;
-		for(j=0; j < jhi*CY_THREADS; j++)
+		for(j=0; j < NDIVR; j++)
 		{
 			bjmodnini -= sw; bjmodnini = bjmodnini + ( (-(int)((uint32)bjmodnini >> 31)) & n);
 		}
@@ -1766,6 +1770,7 @@ for(outer=0; outer <= 1; outer++)
 	then simply overwrite it with 1 prior to starting the k-loop.
 	*/
 	khi = n_div_nwt/CY_THREADS;
+	kcum = 0;	// running sum of the outer-loop passes owned by the threads ahead of this one
 	j = _bjmodnini[CY_THREADS];
 	// Include 0-thread here ... bjmodn terms all 0 for that, but need jhi computed for all threads:
 	for(ithread = 0; ithread < CY_THREADS; ithread++)
@@ -1774,15 +1779,16 @@ for(outer=0; outer <= 1; outer++)
 		for(i = 1; i < RADIX; i++) {
 			MOD_ADD32(_bjmodn[i-1][ithread], j, n, _bjmodn[i][ithread]);
 		}
-		_jstart[ithread] = ithread*NDIVR/CY_THREADS;
+		_jstart[ithread] = kcum*nwt;
 		if(!full_pass)
 			_jhi[ithread] = _jstart[ithread] + jhi_wrap;		/* Cleanup loop assumes carryins propagate at most 4 words up. */
 		else
 			_jhi[ithread] = _jstart[ithread] + nwt-1;
 
-		_col[ithread] = ithread*(khi*RADIX);			/* col gets incremented by RADIX_VEC[0] on every pass through the k-loop */
+		_col[ithread] = kcum*RADIX;			/* col gets incremented by RADIX_VEC[0] on every pass through the k-loop */
 		_co2[ithread] = (n>>nwt_bits)-1+RADIX - _col[ithread];	/* co2 gets decremented by RADIX_VEC[0] on every pass through the k-loop */
 		_co3[ithread] = _co2[ithread]-RADIX;			/* At the start of each new j-loop, co3=co2-RADIX_VEC[0]	*/
+		kcum += khi + (ithread < (n_div_nwt%CY_THREADS));
 	}
 
 #ifdef USE_PTHREAD
@@ -1833,7 +1839,7 @@ for(outer=0; outer <= 1; outer++)
 		ASSERT(tdat[ithread].tid == ithread, "thread-local memcheck fail!");
 		ASSERT(tdat[ithread].ndivr == NDIVR, "thread-local memcheck fail!");
 
-		tdat[ithread].khi    = khi;
+		tdat[ithread].khi    = khi + (full_pass && ithread < (n_div_nwt%CY_THREADS));
 		tdat[ithread].i      = _i[ithread];	/* Pointer to the BASE and BASEINV arrays.	*/
 		tdat[ithread].jstart = _jstart[ithread];
 		tdat[ithread].jhi    = _jhi[ithread];
@@ -2058,7 +2064,7 @@ for(outer=0; outer <= 1; outer++)
 
 	for(ithread = 0; ithread < CY_THREADS; ithread++)
 	{
-		for(j = ithread*pini; j <= ithread*pini + j_jhi; j++)
+		for(j = _jstart[ithread]; j <= _jstart[ithread] + j_jhi; j++)
 		{
 			// Generate padded version of j, since prepadding pini is thread-count unsafe:
 			j1 = j + ( (j >> DAT_BITS) << PAD_BITS );
