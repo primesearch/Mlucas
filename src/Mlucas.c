@@ -4981,25 +4981,24 @@ TIMING_TEST_LOOP:
 				iters = 100;
 		}
 
-		// The reference triplets only cover 100, 1000 and 10000 iterations. For any other -iters
-		// value mvec_res_t_idx keeps its initial 0, so without this flag the run below would be
-		// compared against the 100-iteration reference and report a bogus Res64 Error:
-		have_ref = (iters == 100 || iters == 1000 || iters == 10000);
+		// The reference triplets only cover 100, 1000 and 10000 iterations, and MvecPRP[] holds base-3 PRP
+		// residues. For any other iteration count or PRP base the stored triplet is the answer to a different
+		// question, so do not compare against it: use the cross-radix-set consensus instead, as for a table
+		// row with no stored residues.
+		have_ref = (iters == 100 || iters == 1000 || iters == 10000) && !(testType == TEST_TYPE_PRP && PRP_BASE != 3);
 		if(have_ref) {
 			mvec_res_t_idx = NINT( log((double)iters)/log(10.) ) - 2;	/* log10(iters) - 2, use slower NINT rather than DNINT here since latter needs correct rounding mode */
 			ASSERT(mvec_res_t_idx < 3,"main: mvec_res_t_idx out of range!");
 			// Use empty-data-slot at top of MersVec[] or MvecPRP[], respectively, for primality & prp single-case tests:
 			if( (modType == MODULUS_TYPE_MERSENNE && MvecPtr[xRow].res_t[mvec_res_t_idx].sh0 == 0)
 			 || (modType == MODULUS_TYPE_FERMAT   && FermVec[xNum].res_t[mvec_res_t_idx].sh0 == 0) )
-			{	// New self-test residue being computed:
-				new_data = TRUE;
-				new_res.sh0 = new_res.sh1 = new_res.sh2 = 0ull;
-			}
-		} else {
-			// No reference residue exists for this iteration count, so treat it as new data: the radix
-			// sets are then held to the cross-radix-set consensus below. Otherwise every radix set that
-			// runs error-free would be counted as having passed without its residue ever being compared
-			// with any other, and the fastest could be written to the .cfg file whatever it computed:
+				have_ref = FALSE;
+		}
+		if(!have_ref) {
+			// No reference residue for this pass, so treat it as new data: the radix sets are then held to
+			// the cross-radix-set consensus below. Otherwise every radix set that runs error-free would be
+			// counted as having passed without its residue ever being compared with any other, and the
+			// fastest could be written to the .cfg file whatever it computed:
 			new_data = TRUE;
 			new_res.sh0 = new_res.sh1 = new_res.sh2 = 0ull;
 		}
