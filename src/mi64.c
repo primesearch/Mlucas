@@ -7160,8 +7160,9 @@ uint64 mi64_div_by_scalar64_u2(uint64 x[], uint64 q, uint32 lenu, uint64 y[])	//
 {														// lenu = unpadded length
 	/* v21: Odd lengths formerly zero-padded x in place (temporarily writing x[lenu] - one past the
 	end of a caller's exactly-sized array - and writing the quotient with the padded length). Route
-	odd lengths to the scalar variant instead and keep this routine strictly within [0, lenu): */
-	if(lenu < 2 || (lenu&1)) return mi64_div_by_scalar64(x,q,lenu,y);
+	odd lengths to the scalar variant instead and keep this routine strictly within [0, lenu). Length 2 goes
+	there too: the x86_64 asm loop below gives wrong results for halves of a single word: */
+	if(lenu < 4 || (lenu&1)) return mi64_div_by_scalar64(x,q,lenu,y);
 #ifndef YES_ASM
 	uint64 tmp0,tmp1,bw0,bw1;
 #endif
