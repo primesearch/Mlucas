@@ -2465,8 +2465,12 @@ READ_RESTART_FILE:
 		tests treat a zero reference as "no data yet" and *store* the computed value rather than
 		checking it - so an all-zero result is accepted and then becomes the expected answer for
 		every later run. A genuine residue is zero with probability ~2^-64, and all three of Res64,
-		Res35m1 and Res36m1 being zero together means the transform produced nothing. */
-		if(Res64 == 0ull && Res35m1 == 0ull && Res36m1 == 0ull) {
+		Res35m1 and Res36m1 being zero together means the transform produced nothing.
+		The one legitimate zero is a completed LL test of a Mersenne prime: s(p-2) == 0 (mod M(p)), e.g.
+		-m 11213 -iters 11211. PRP and Pepin residues are powers of a base coprime to the modulus and are
+		never zero, so only that exact case is exempt; a zero at any other iteration count is still rejected. */
+		if(Res64 == 0ull && Res35m1 == 0ull && Res36m1 == 0ull
+		&& !(MODULUS_TYPE == MODULUS_TYPE_MERSENNE && TEST_TYPE == TEST_TYPE_PRIMALITY && (uint64)timing_test_iters + 2 == p)) {
 			fprintf(stderr, "  ***   Zero-residue Error   ***\n");
 			fprintf(stderr, " The residue is identically zero - the transform produced no data.\n");
 			return ERR_ZERO_RESIDUE;
@@ -5167,7 +5171,7 @@ void	printMlucasErrCode(uint32 ierr)
 
 	if(i == 0)
 		fprintf(stderr, "\n Return with error code 0 - no errors.\n");
-	else if(i < ERR_MAX)
+	else if(i <= ERR_MAX)	// ERR_MAX is the last valid code, not one past it - see returnMlucasErrCode()
 		fprintf(stderr, "\n Return with code %s\n", err_code[i-1]);
 	else
 		fprintf(stderr, "\n Return with unknown error error code %u - suggest running under a debugger.\n\n",(uint32)ierr);
