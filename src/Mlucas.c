@@ -1380,7 +1380,8 @@ with the default #threads = 1 and affinity set to logical core 0, unless user ov
 	// The cofactor-PRP step at the end of a PRP-CF run (Suyama_CF_PRP) seeds a fresh powering with the PRP base at
 	// the then-current FFT length, and asserts base < 2^ceil(p/n) for that - but only after the full PRP test. Check
 	// it here instead, before any iterations are spent, and again whenever we come back here for a larger FFT length,
-	// which lowers the limit. The PRP test itself has the same limit, but only when it starts; see the seeding below:
+	// which lowers the limit. A restart can restore a different base from its savefile, so that is checked again once
+	// the savefile is read. The PRP test itself has the same limit, but only when it starts; see the seeding below:
 	if(MODULUS_TYPE == MODULUS_TYPE_MERSENNE && TEST_TYPE == TEST_TYPE_PRP && KNOWN_FACTORS[0] != 0ull && PRP_BASE >= (1u << (uint32)ceil(1.0*p/n))) {
 		fprintf(stderr, "ERROR: PRP-CF test of %s with base %u at FFT length %u K: the base must be < 2^%u at this FFT length.\n",PSTRING,PRP_BASE,kblocks,(uint32)ceil(1.0*p/n));
 		return ERR_EXPONENT_ILLEGAL;
@@ -1676,6 +1677,13 @@ READ_RESTART_FILE:
 		uint64 g = gcd64((uint64)PRP_BASE, twopmmodq64(p,(uint64)PRP_BASE) - 1ull);
 		if(g != 1ull) {
 			fprintf(stderr, "PRP-test base %u is not coprime to M%" PRIu64 ": their GCD is %" PRIu64 ", which divides M%" PRIu64 ".\n",PRP_BASE,p,g,p);
+			return ERR_EXPONENT_ILLEGAL;
+		}
+		// The PRP-CF base limit at the current FFT length is checked at setup, but against the assignment's base. A restored
+		// base can differ yet pass the savefile's known-factor residue check, if it is congruent to the assignment's base
+		// modulo every known factor, and a restart at a larger FFT length than the savefile's lowers the limit:
+		if(KNOWN_FACTORS[0] != 0ull && PRP_BASE >= (1u << (uint32)ceil(1.0*p/n))) {
+			fprintf(stderr, "ERROR: PRP-CF test of %s with base %u at FFT length %u K: the base must be < 2^%u at this FFT length.\n",PSTRING,PRP_BASE,kblocks,(uint32)ceil(1.0*p/n));
 			return ERR_EXPONENT_ILLEGAL;
 		}
 	}
