@@ -2924,7 +2924,7 @@ GET_NEXT_ASSIGNMENT:
 		the result has already been written to the results file and must never be lost to a mangled workfile. */
 		i = 0;	// This counter tells how many assignment lines remain in worktodo after the completed one is removed
 		curr_assignment_found = FALSE;
-		const int curr_line_present = curr_workline_in_workfile();	// Prefer the exact line the run was started from
+		const int curr_line_present = curr_workline_in_workfile(fp);	// Prefer the exact line the run was started from
 		while(fgets(g_in_line, sizeof(g_in_line), fp)) {
 			// v20.1.1: An eligible assignment line has an alphabetic 1st non-WS char:
 			char_addr = g_in_line;	j = 0;
@@ -6235,20 +6235,20 @@ static int worklines_equal(const char *a, const char *b)
 	return (la == lb && la > 0 && !memcmp(a, b, la));
 }
 
-/* Does the workfile still hold CURR_WORKLINE verbatim? If so, the end-of-assignment code matches that line and no other;
-if not (the user edited the running line itself, or there is no workfile line), it falls back to the exponent-and-kind
-match. Uses its own line buffer, since callers keep theirs in g_in_line. */
-int	curr_workline_in_workfile(void)
+/* Does the open workfile fptr still hold CURR_WORKLINE verbatim? If so, the end-of-assignment code matches that line and
+no other; if not (the user edited the running line itself, or there is no workfile line), it falls back to the exponent-
+and-kind match. Scans the caller's handle and rewinds it, so that the caller's own scan reads the same file this one did,
+even if an editor has since replaced the workfile. Uses its own line buffer, since callers keep theirs in g_in_line. */
+int	curr_workline_in_workfile(FILE *fptr)
 {
 	char line[STR_MAX_LEN];
 	int found = FALSE;
-	FILE *fptr;
-	if(!CURR_WORKLINE[0] || (fptr = mlucas_fopen(WORKFILE,"r")) == 0x0)
+	if(!CURR_WORKLINE[0] || !fptr)
 		return FALSE;
 	while(!found && fgets(line, sizeof(line), fptr)) {
 		found = worklines_equal(line, CURR_WORKLINE);
 	}
-	fclose(fptr);
+	rewind(fptr);
 	return found;
 }
 
@@ -6455,8 +6455,8 @@ void generate_JSON_report(
 	// user edited it away mid-run), proceed with an empty AID rather than aborting: the result MUST be reported
 	// to the results file regardless of the workfile's state, else a months-long computation would be lost.
 	char_addr = 0x0;
-	const int curr_line_present = curr_workline_in_workfile();	// Prefer the exact line the run was started from
 	if((fp = mlucas_fopen(WORKFILE, "r")) != 0x0) {
+		const int curr_line_present = curr_workline_in_workfile(fp);	// Prefer the exact line the run was started from
 		// v20.1.1: consider only lines whose leading non-WS char is alphabetic; find the one matching the exponent:
 		while(fgets(g_in_line, sizeof(g_in_line), fp) != 0x0) {
 			char_addr = g_in_line; while(isspace((unsigned char)*char_addr)) { ++char_addr; }
