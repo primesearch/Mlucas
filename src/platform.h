@@ -1414,6 +1414,15 @@ extern int NTHREADS;
 	#endif
 #endif
 
+/* CY_UNEQUAL_OK: the carry steps of radix*_ditN_cy_dif1.c that give threads unequal spans (so that the
+carry phase can use a non-power-of-2 thread count) rely on the per-thread trip count of the pthread
+dispatch path. Without it they fall back to the power-of-2 equal-span partition. */
+#ifdef USE_PTHREAD
+	#define CY_UNEQUAL_OK 1
+#else
+	#define CY_UNEQUAL_OK 0
+#endif
+
 #if defined(CPU_IS_ALFA)
   #if CPU_DEBUG
 	#warning	CPU_NAME "Alpha"
