@@ -1945,7 +1945,7 @@ READ_RESTART_FILE:
 						data ("Input float-residue elements must have 0 fractional part!") in every subinterval, the last included.
 						Exit without a savefile instead, as for an interrupt in the check itself: the relaunch resumes from the last
 						checkpoint, which is what the assertion left behind as well. */
-						snprintf(cbuf,sizeof(cbuf),"Received signal %d during a Gerbicz-checkproduct update at iteration %u: exiting without a savefile; the relaunch resumes from the last available checkpoint.\n",(int)MLUCAS_INTERRUPT_SIGNO,i);
+						snprintf(cbuf,sizeof(cbuf),"Received signal %d during a Gerbicz-checkproduct update at iteration %u: exiting without a savefile; the relaunch resumes from the last available checkpoint, or starts over if there is none yet.\n",(int)MLUCAS_INTERRUPT_SIGNO,i);
 						mlucas_fprint(cbuf,1);
 						exit(0);
 					} else {
@@ -1981,7 +1981,7 @@ READ_RESTART_FILE:
 						// integer form, so the interrupt savefile is good. In any earlier one a[] is still in partial-FFT form, as
 						// in the fFFT(c) step above, so exit without a savefile as that step does:
 						if(last_sub) break;
-						snprintf(cbuf,sizeof(cbuf),"Received signal %d during a Gerbicz-checkproduct update at iteration %u: exiting without a savefile; the relaunch resumes from the last available checkpoint.\n",(int)MLUCAS_INTERRUPT_SIGNO,i);
+						snprintf(cbuf,sizeof(cbuf),"Received signal %d during a Gerbicz-checkproduct update at iteration %u: exiting without a savefile; the relaunch resumes from the last available checkpoint, or starts over if there is none yet.\n",(int)MLUCAS_INTERRUPT_SIGNO,i);
 						mlucas_fprint(cbuf,1);
 						exit(0);
 					} else {
