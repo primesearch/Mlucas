@@ -455,6 +455,7 @@ uint32	ernstMain
 	char *num_end = 0x0, *kf_start = 0x0, *tsv_ptr = 0x0;
 /*...initialize logicals and factoring parameters...	*/
 	int restart = FALSE, use_lowmem = 0, check_interval = 0;
+	uint32 gcheck_passed_ihi = 0;	// Iteration of the last Gerbicz check that passed; only that state may go to the .G file
 
 #if INCLUDE_TF
 	uint32 bit_depth_todo = 0;
@@ -1806,6 +1807,7 @@ use, unless user overrides those via -nthread or -cpu:
 	}
 
 READ_RESTART_FILE:
+	gcheck_passed_ihi = 0;	// Whatever we resume from, nothing past it has been checked yet
 
 	if(!INTERACT)	// Only do the restart-file stuff if it's not a self-test
 	{	// 27 Nov 2021: If hit successive G-check errors, on try 2 g_cstr already has the .G extension, end up with doubled .G.G and
@@ -3143,6 +3145,7 @@ READ_RESTART_FILE:
 					goto READ_RESTART_FILE;
 				}
 			}
+			gcheck_passed_ihi = ihi;	// Only reached if the check passed: a failure jumps to READ_RESTART_FILE above
 		}
 		// v21: p-1: start a pending check epoch (see the restart-file read) here, where a[] is a plain residue:
 		if(TEST_TYPE == TEST_TYPE_PM1 && DO_GCHECK && PM1_GCHECK_EPOCH_START == PM1_GCHECK_EPOCH_PENDING
@@ -3214,7 +3217,13 @@ READ_RESTART_FILE:
 		// whose content gets updated that frequently but whose name remains fixed:
 		RESTARTFILE[0] = ((MODULUS_TYPE == MODULUS_TYPE_MERSENNE) ? 'p' : 'f');
 		if(DO_GCHECK) {
-			if(ihi%ITERS_BETWEEN_GCHECKS == 0) {
+			/* The .G file is the last-good state that a failed check rolls back to, so it may only ever hold a residue and
+			checkproduct that passed a check. ihi being a multiple of ITERS_BETWEEN_GCHECKS does not mean the check ran: it is
+			skipped when an interrupt arrives, and an interrupt checkpoint can land on such an ihi - if the signal comes during
+			the last subinterval of a check interval, or between its last squaring and the checkproduct update, the latter of
+			which leaves b[] one update short. Writing that unchecked state here made every later check fail, and the rollback
+			then restarted from it each time, so the run never finished. Require a check that passed at this very iteration: */
+			if(ihi%ITERS_BETWEEN_GCHECKS == 0 && gcheck_passed_ihi == ihi) {
 				strcpy(g_cstr, RESTARTFILE);
 				strcat(g_cstr, ".G");
 				fp = mlucas_fopen_atomic(g_cstr, "wb");	// v21: atomic-replace, as for the p/q savefiles above
