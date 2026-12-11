@@ -7222,12 +7222,14 @@ See similar behavior for 4-way-split version of the algorithm.
 			ptr_incr = 1;
 		}
 		int i,j;
+		uint64 bw0,bw1;	// The two lanes' shifted words: without a y array, iptr0 and iptr1 both point to itmp64, so read
+						// each lane's word from here, not back through its pointer, which the other lane has just overwritten
 		// Inline right-shift of x-vector with modding - 1 less loop-exec here due to shift-in from next-higher terms:
 		for(i = 0, j = len2; i < len2-1; ++i, ++j, iptr0 += ptr_incr, iptr1 += ptr_incr) {
-			*iptr0 = (x[i] >> nshift) + (x[i+1] << lshift);
-			*iptr1 = (x[j] >> nshift) + (x[j+1] << lshift);
-			tmp0 = *iptr0 - cy0;			tmp1 = *iptr1 - cy1;
-			cy0 = (cy0 > *iptr0);			cy1 = (cy1 > *iptr1);
+			*iptr0 = bw0 = (x[i] >> nshift) + (x[i+1] << lshift);
+			*iptr1 = bw1 = (x[j] >> nshift) + (x[j+1] << lshift);
+			tmp0 = bw0 - cy0;				tmp1 = bw1 - cy1;
+			cy0 = (cy0 > bw0);				cy1 = (cy1 > bw1);
 			tmp0 = tmp0*qinv + cy0;			tmp1 = tmp1*qinv + cy1;
 		#ifdef MUL_LOHI64_SUBROUTINE
 			cy0 = __MULH64(q,tmp0);			cy1 = __MULH64(q,tmp1);
@@ -7236,10 +7238,10 @@ See similar behavior for 4-way-split version of the algorithm.
 		#endif
 		}
 		// Last element has no shift-in from next-higher term, so can compute just low-half output term, sans explicit MULs:
-		*iptr0 = (x[i] >> nshift) + (x[i+1] << lshift);
-										*iptr1 = (x[j] >> nshift);
-		tmp0 = *iptr0 - cy0;			tmp1 = *iptr1 - cy1;
-		cy0 = (cy0 > *iptr0);			cy1 = (cy1 > *iptr1);
+		*iptr0 = bw0 = (x[i] >> nshift) + (x[i+1] << lshift);
+		*iptr1 = bw1 = (x[j] >> nshift);
+		tmp0 = bw0 - cy0;				tmp1 = bw1 - cy1;
+		cy0 = (cy0 > bw0);				cy1 = (cy1 > bw1);
 		cy0 = tmp0 + ((-cy0)&q);		cy1 = tmp1 + ((-cy1)&q);
 	}
 
