@@ -3564,7 +3564,7 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 				}
 			  #endif
 				if(jchk_on && !jthr_started) { jargs.jsym = jacobi_check(p, arrtmp, j, 0, &jargs.tsec); }
-				arrtmp[0] -= 1;	// S1 GCD needs residue-1
+				mi64_sub_scalar(arrtmp,1ull, arrtmp,j);	// S1 GCD needs residue-1; borrow across limbs, since the low one can be 0
 				i = gcd(1,p,arrtmp,0x0,j,gcd_str);	// 1st arg = stage just completed
 			  #if defined(MULTITHREAD) && defined(USE_PTHREAD)
 				if(jthr_started) pthread_join(jthr, 0x0);
