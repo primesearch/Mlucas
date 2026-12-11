@@ -6794,7 +6794,11 @@ int append_result_line(const char *fname, const char *line)
 	char msg[STR_MAX_LEN];	// not cbuf: callers format their own message there before calling this and print it after
 	FILE *fptr;
 	result_line_sans_timestamp(line, want, sizeof(want));
-	if(*want && (fptr = mlucas_fopen(fname,"r")) != 0x0) {
+	// A line which fills its STR_MAX_LEN buffer may have been cut short by the writer, e.g. a cofactor-PRP result with long
+	// known factors, losing its trailing "aid" field: two such lines for different assignments could then compare equal.
+	// Do not deduplicate those - append them as before:
+	const int maybe_truncated = (strlen(line) >= STR_MAX_LEN-1);
+	if(*want && !maybe_truncated && (fptr = mlucas_fopen(fname,"r")) != 0x0) {
 		while(fgets(in, sizeof(in), fptr)) {
 			result_line_sans_timestamp(in, have, sizeof(have));
 			if(!strcmp(have, want)) {
