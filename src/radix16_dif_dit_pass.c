@@ -52,12 +52,32 @@ perturbation of order the substituted value - 14 orders of magnitude below doubl
 1e-30 used here - while keeping 1/c and (s/c) comfortably in-range. Note the singularity is strictly an
 exact-zero one: e.g. FFT length 16K/radix set 0 hits the same pi/2 twiddle but with a roots-table cosine of
 2.4e-35 rather than 0, and computes the correct residue.
+
+Which twiddle is the zero one depends on the radices ahead of the radix-16 pass: twiddle #j is exactly pi/2 when
+j*index = 4R (mod 8R), R being their product. For R a power of 2 only j = 8 qualifies; with odd factors in R
+(e.g. leading radix 60 at 30K and 60K, Fermat-mod) it can be j = 5, 6, 10, 12 or 15. The DIF sincos fill also
+stores *unperturbed* copies of c3,c5,c6,c7,c9-cF in cc0[32..43], which the DIF macro multiplies by 1/c1 .. 1/c7 to
+form the ratios c31, c51, c62, ..., cF7. A zero c5, c6, cA, cC or cF there gives a zero ratio while its tangent
+(from the perturbed copy in cc0[0..15]) is of order 1e30, so the DFT multiplies a whole sub-butterfly by 0 and
+those inputs drop out of the output. AVOID_EXACT_ZERO_RATIO_NUMERATORS applies the same substitution to those
+copies, so ratio and tangent are consistent and their product is the intended twiddle term. The DIT fill keeps
+no such copies, so only the DIF side needs it. [As of this writing the j != 8 cases are not reachable in an
+AVX-512 build - radix 60 has no AVX-512 Fermat-mod carry, so those radix sets are skipped - but they are in the
+AVX2 tangent arm, and would be as soon as such a carry exists.]
 */
 #define AVOID_EXACT_ZERO_TWIDDLE_COSINES(Xcc0)\
 {\
 	double *_cptr = (double *)(Xcc0);	int _i;\
 	for(_i = 0; _i < 16; _i++) {\
 		if(_cptr[_i] == 0.0) _cptr[_i] = copysign(1e-30, _cptr[_i]);\
+	}\
+}
+// Same substitution for the DIF ratio numerators in cc0[32..43], skipping cc0[35], a 0-pad which must stay 0:
+#define AVOID_EXACT_ZERO_RATIO_NUMERATORS(Xcc0)\
+{\
+	double *_cptr = (double *)(Xcc0);	int _i;\
+	for(_i = 32; _i < 44; _i++) {\
+		if(_i != 35 && _cptr[_i] == 0.0) _cptr[_i] = copysign(1e-30, _cptr[_i]);\
 	}\
 }
 
@@ -1069,6 +1089,7 @@ notation below is low-to-high-[byte|word] within xmm-regs; '|' denotes dword bou
 		// This places us at add0 == c8 and add1 = c12.
 		ASSERT(add0 == (double *)cc0+16 && add1 == (double *)cc0+32 && add2 == (double *)cc0+44, "add0,1,2 checksum failed in AVX2 sincos inits!");
 		AVOID_EXACT_ZERO_TWIDDLE_COSINES(cc0);
+		AVOID_EXACT_ZERO_RATIO_NUMERATORS(cc0);
 		/*
 		At this point, the 11 ymm-sized [32-byte] chunks starting at &cc0 contain the following scalar-double data:
 
