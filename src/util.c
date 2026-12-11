@@ -9507,8 +9507,12 @@ void set_mlucas_path(void)
 	int has_err = FALSE;
 	/* Declared here, uninitialized, and assigned below: a goto to out_err_check must not jump over
 	   an initialized declaration, which is an error in C++ and so in the CUDA build, where nvcc
-	   compiles this file as C++: */
-	size_t len, bufsize;
+	   compiles this file as C++. Each is used by only one of the two branches: */
+#if defined(OS_TYPE_WINDOWS) || defined(__MINGW32__)
+	size_t len;
+#else
+	size_t bufsize;
+#endif
 	char *mlucas_path = getenv("MLUCAS_PATH");
 	if (mlucas_path != NULL) {
 		MLUCAS_PATH = (char*)malloc(strlen(mlucas_path) + 1); /* will not free!  */
