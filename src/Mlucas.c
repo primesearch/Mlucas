@@ -2177,26 +2177,7 @@ READ_RESTART_FILE:
 			memset(a, 0, npad*sizeof(double));
 			i = convert_res_bytewise_FP((uint8 *)arrtmp, a, n, p);
 			ASSERT(i, "convert_res_bytewise_FP failed on PRP seed!");
-			// mers_mod_square() skips its initial forward-DWT weighting when ilo == 0 and a[1] == 0, because it expects
-			// such an input to be a single word that shift_word() has already weighted. In that case, weight the now
-			// pure-integer seed digits here; otherwise (a[1] != 0) leave them unweighted, as mers_mod_square() will weight them:
-			if(a[1] == 0.0) {
-				const uint32 sw_seed = n - (uint32)(p % n);
-				for(i = 0; i < (uint32)n; i++) {
-				#ifdef USE_AVX512
-					k = (i & mask03) + br16[i&15];
-				#elif defined(USE_AVX)
-					k = (i & mask02) + br8[i&7];
-				#elif defined(USE_SSE2)
-					k = (i & mask01) + br4[i&3];
-				#else
-					k = i;
-				#endif
-					k += ( (k >> DAT_BITS) << PAD_BITS );
-					if(a[k] != 0.0)	// Same forward weight 2^((i*sw mod n)/n) as shift_word() applies:
-						a[k] *= pow(2.0, (double)(((uint64)i*sw_seed) % n)/n);
-				}
-			}
+			// No weighting here: since #389, mers_mod_square() always forward-weights its input at entry.
 			if(b) {
 				const uint64 shift_save = RES_SHIFT;	RES_SHIFT = 0ull;
 				mi64_clear(arrtmp, j);	arrtmp[0] = PRP_BASE;
