@@ -3608,8 +3608,13 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 		DO_GCHECK = FALSE;	// v21: the Gerbicz check covers stage 1 only; stage 2's savefile I/O must not look for its product
 		// If just completed S1, do a GCD. (ihi == maxiter) is true of both just-completed S1 and completed-S1 residue read from savefile,
 		// but in the latter case set ilo == ihi to differentiate between the two. ***6/22/21: BUT! If run halted mid-GCD, on restart
-		// will have ilo == ihi ... supplement with what amounts to 'grep GCD [STATFILE]', if found, then GCD completed:
-		if( ilo < ihi || !filegrep(STATFILE,"GCD",cbuf,0))
+		// will have ilo == ihi ... supplement with what amounts to 'grep GCD [STATFILE]', if found, then GCD completed.
+		// That grep only says a GCD finished, not that its result reached the results file: the "GCD" line goes to the .stat
+		// file before the JSON result is written, and a .stat file left by an earlier run on this exponent also matches.
+		// Skipping is only safe when a stage 2 follows, since its GCD finds any factor stage 1 would have. With no stage 2
+		// (B2 <= B1, or LowMem set) this GCD is the only report the assignment gets, so always redo it:
+		const int s2_follows = !use_lowmem && B2 > B1 && B2_start < B2;
+		if( ilo < ihi || !s2_follows || !filegrep(STATFILE,"GCD",cbuf,0))
 		{	// j = #limbs; clear high limb before filling arrtmp[0:j-1] with bytewise residue just to be sure:
 			j = (p+63+(MODULUS_TYPE == MODULUS_TYPE_FERMAT))>>6; arrtmp[j-1] = 0ull;
 			convert_res_FP_bytewise(a,(uint8 *)arrtmp,n,p,0x0,0x0,0x0);
@@ -3651,7 +3656,7 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 				}
 			}
 			// If factor found, gcd() will have done needed status-file-writes:
-			if(i || B2 <= B1) {	// Need to also account for the possibility of no-stage-2, in which case B2 <= B1
+			if(i || !s2_follows) {	// Report now if a factor was found or no stage 2 follows (B2 <= B1, or LowMem set)
 				// Write JSON output and go to next assignment:
 				B2_start = B2 = 0ull;	// Need JSON output to reflect that no S2 was run
 				calendar_time = time(NULL);
