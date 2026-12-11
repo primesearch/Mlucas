@@ -1991,7 +1991,7 @@ READ_RESTART_FILE:
 				snprintf(cbuf,sizeof(cbuf), "Savefile %s carries no Gerbicz check-product and is at stage 1 iteration %u, not a multiple of the Gerbicz block length %d; the new check epoch starts at the next checkpoint.\n",g_cstr,(uint32)ilo,ITERS_BETWEEN_GCHECK_UPDATES);
 				mlucas_fprint(cbuf,1);
 			}
-			memcpy(d, b, nbytes);	s1 = sum64(b_uint64_ptr, n); s2 = s3 = s1;
+			memcpy(d, b, nbytes);	s1 = sum64(b_uint64_ptr, npad); s2 = s3 = s1;
 			ierr = 0;
 		  } else if(DO_GCHECK) {
 			// Cf. the matching comment at the convert_res_FP_bytewise(b,...) write call: the G-check product
@@ -2205,7 +2205,7 @@ READ_RESTART_FILE:
 				RES_SHIFT = shift_save;
 				ASSERT(i, "convert_res_bytewise_FP failed on Gerbicz-check PRP seed!");
 				if(d) memcpy(d, b, npad*sizeof(double));
-				s1 = sum64(b_uint64_ptr, n); s2 = s3 = s1;	// Init triply-redundant checksum of G-checkproduct, as on restart
+				s1 = sum64(b_uint64_ptr, npad); s2 = s3 = s1;	// Init triply-redundant checksum of G-checkproduct, as on restart
 			}
 		}
 	} else if(DO_GCHECK) {
@@ -3162,7 +3162,7 @@ READ_RESTART_FILE:
 		if(TEST_TYPE == TEST_TYPE_PM1 && DO_GCHECK && PM1_GCHECK_EPOCH_START == PM1_GCHECK_EPOCH_PENDING
 			&& MLUCAS_KEEP_RUNNING && !loop_exit && ihi % ITERS_BETWEEN_GCHECK_UPDATES == 0) {
 			memcpy(b, a, nbytes);	memcpy(u0, a, nbytes);	memcpy(d, b, nbytes);	PM1_GCHECK_EPOCH_START = ihi;
-			s1 = sum64(b_uint64_ptr, n); s2 = s3 = s1;
+			s1 = sum64(b_uint64_ptr, npad); s2 = s3 = s1;
 			snprintf(cbuf,sizeof(cbuf), "Starting a new Gerbicz check epoch at stage 1 iteration %u.\n",ihi);
 			mlucas_fprint(cbuf,1);
 		}
