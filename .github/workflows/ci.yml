@@ -15,20 +15,27 @@ on:
   schedule:
     - cron: '0 0 1 * *'
 
-# One run per ref. A pull_request run is superseded the moment its branch is pushed again, but
-# without a concurrency group the old run keeps its runners until it finishes on its own - and a run
-# is 78 jobs and over 1700 runner-minutes, against a limit of 20 concurrent jobs for the whole
-# organization, only 5 of which can be macOS. A queued job expires if it has not started within
-# 24 hours, so runners held by a run nobody is waiting for are not just waste: they push live jobs
-# past the point where they will ever start.
+# All pull_request runs share one group, so at most one runs at a time and at most one waits. A run is
+# 66 jobs and over 1700 runner-minutes, against a limit of 20 concurrent jobs for the whole
+# organization, only 5 of which can be macOS. With a group per pull request, a burst of pushes queued
+# hundreds of jobs at once, and every other repository in the organization waited behind all of them -
+# and a job that has not started within 24 hours expires. With one shared group, a waiting run does not
+# queue any jobs until the run ahead of it finishes, so other repositories' jobs get runners in between.
 #
-# Pushes to main and the monthly schedule are deliberately not cancelled - those runs are the record
-# of what the branch does, and a later push should not erase an earlier result. Every other run gets
-# a group of its own (github.run_id): in a shared group, a pending run is replaced by a newer one even
-# without cancel-in-progress.
+# GitHub keeps only one waiting run per group: a newer one cancels the waiting one, even without
+# cancel-in-progress. The cancelled run is the one for an older push, often of another pull request, so
+# it is not lost for good: the organization's queue bot (primesearch/queue-bots) re-runs the
+# newest run of each pull request's head commit that was cancelled before it started, one at a time,
+# whenever the group is idle. The bot also cancels a running pull_request run whose branch has been
+# pushed again since, which is what cancel-in-progress used to do per pull request; it cannot be
+# turned on here, as it would cancel other pull requests' runs.
+#
+# Pushes to main and the monthly schedule are deliberately not grouped - those runs are the record of
+# what the branch does, and a later push should not erase an earlier result, so each gets a group of
+# its own (github.run_id).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && 'pull-requests' || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   Linux:
