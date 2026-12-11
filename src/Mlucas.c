@@ -4061,7 +4061,7 @@ int 	main(int argc, char *argv[])
 	int		radix_set, radix_best, nradix_set_succeed;
 
 	uint32 mvec_res_t_idx = 0;	/* Lookup index into the res_triplet table */
-	uint32 new_data;
+	uint32 new_data, have_ref = FALSE;	/* have_ref: this pass has a stored reference triplet to check against */
 	/* v21: Self-test failure accounting. Prior to v21 the -s/-iters paths always returned 0, so no
 	caller - the CI self-test steps in particular - could tell a clean sweep from one in which every
 	radix set at an FFT length errored out. See the summary block at DONE: for the exit-code contract. */
@@ -4910,16 +4910,22 @@ TIMING_TEST_LOOP:
 				iters = 100;
 		}
 
-		if(iters == 100 || iters == 1000 || iters == 10000) {
+		/* The reference tables hold 100, 1000 and 10000-iteration residues, and MvecPRP[] holds base-3 PRP
+		ones. For any other iteration count or PRP base the stored triplet is the answer to a different
+		question, so do not compare against it: use the cross-radix-set consensus instead, as for a table
+		row with no stored residues. */
+		have_ref = (iters == 100 || iters == 1000 || iters == 10000) && !(testType == TEST_TYPE_PRP && PRP_BASE != 3);
+		if(have_ref) {
 			mvec_res_t_idx = NINT( log((double)iters)/log(10.) ) - 2;	/* log10(iters) - 2, use slower NINT rather than DNINT here since latter needs correct rounding mode */
 			ASSERT(mvec_res_t_idx < 3,"main: mvec_res_t_idx out of range!");
 			// Use empty-data-slot at top of MersVec[] or MvecPRP[], respectively, for primality & prp single-case tests:
 			if( (modType == MODULUS_TYPE_MERSENNE && MvecPtr[xRow].res_t[mvec_res_t_idx].sh0 == 0)
 			 || (modType == MODULUS_TYPE_FERMAT   && FermVec[xNum].res_t[mvec_res_t_idx].sh0 == 0) )
-			{	// New self-test residue being computed:
-				new_data = TRUE;
-				new_res.sh0 = new_res.sh1 = new_res.sh2 = 0ull;
-			}
+				have_ref = FALSE;
+		}
+		if(!have_ref) {	// New self-test residue being computed:
+			new_data = TRUE;
+			new_res.sh0 = new_res.sh1 = new_res.sh2 = 0ull;
 		}
 
 		/* Init best-radix-set, best-runtime and #radix-sets-which-succeeded for this FFT length: */
@@ -4947,16 +4953,16 @@ TIMING_TEST_LOOP:
 		{
 			if(modType == MODULUS_TYPE_FERMAT)
 			{
-				Res64   = FermVec[xNum].res_t[mvec_res_t_idx].sh0;
-				Res35m1 = FermVec[xNum].res_t[mvec_res_t_idx].sh1;
-				Res36m1 = FermVec[xNum].res_t[mvec_res_t_idx].sh2;
+				Res64   = have_ref ? FermVec[xNum].res_t[mvec_res_t_idx].sh0 : 0ull;
+				Res35m1 = have_ref ? FermVec[xNum].res_t[mvec_res_t_idx].sh1 : 0ull;
+				Res36m1 = have_ref ? FermVec[xNum].res_t[mvec_res_t_idx].sh2 : 0ull;
 				retVal = ernstMain(modType,testType,(uint64)FermVec[xNum].Fidx    ,iarg,radix_set,maxFFT,iters,&Res64,&Res35m1,&Res36m1,scrnFlag,&runtime);
 			}
 			else if(modType == MODULUS_TYPE_MERSENNE)
 			{
-				Res64   = MvecPtr[xRow].res_t[mvec_res_t_idx].sh0;
-				Res35m1 = MvecPtr[xRow].res_t[mvec_res_t_idx].sh1;
-				Res36m1 = MvecPtr[xRow].res_t[mvec_res_t_idx].sh2;
+				Res64   = have_ref ? MvecPtr[xRow].res_t[mvec_res_t_idx].sh0 : 0ull;
+				Res35m1 = have_ref ? MvecPtr[xRow].res_t[mvec_res_t_idx].sh1 : 0ull;
+				Res36m1 = have_ref ? MvecPtr[xRow].res_t[mvec_res_t_idx].sh2 : 0ull;
 				retVal = ernstMain(modType,testType,(uint64)MvecPtr[xRow].exponent,iarg,radix_set,maxFFT,iters,&Res64,&Res35m1,&Res36m1,scrnFlag,&runtime);
 			}
 			else if(testType == TEST_TYPE_PM1) {
