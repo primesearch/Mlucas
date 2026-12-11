@@ -6762,10 +6762,6 @@ int restart_file_valid(const char *fname, const uint64 p, uint8 *arr1, uint8 *ar
 }
 
 /*********************/
-// Returns line number of substring find_string found in file named fname. Assumes file exists in run directory - if not, hard-ASSERT.
-// Depending on whether the associated integer arg find_before_line_number = 0 or not, the mandatory p_cstr arg will contain a copy of
-// either the first or last-line-before-line-number matching find_str, respectively. If no matches, 0 is returned and p_cstr = '\0'.
-// To find the line number and content of the last occurrence of find_str, period, set find_before_line_number = -1:
 /* Copy a JSON result line to dst (size dlen), leaving out its "timestamp" field and any trailing newline,
 so two reports of the same result compare equal however far apart they were written: */
 static void result_line_sans_timestamp(const char *src, char *dst, size_t dlen)
@@ -6819,6 +6815,10 @@ int append_result_line(const char *fname, const char *line)
 	return ok;
 }
 
+// Returns line number of substring find_string found in file named fname. Assumes file exists in run directory - if not, hard-ASSERT.
+// Depending on whether the associated integer arg find_before_line_number = 0 or not, the mandatory p_cstr arg will contain a copy of
+// either the first or last-line-before-line-number matching find_str, respectively. If no matches, 0 is returned and p_cstr = '\0'.
+// To find the line number and content of the last occurrence of find_str, period, set find_before_line_number = -1:
 uint32 filegrep(const char *fname, const char *find_str, char *p_cstr, uint32 find_before_line_number)
 {
 	uint32 curr_line = 0, found_line = 0;
