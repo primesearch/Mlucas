@@ -1671,8 +1671,12 @@ READ_RESTART_FILE:
 			s1 = s2 = s3 = PRP_BASE;	// Init triply-redundant checksum of G-checkproduct
 		} else if(MODULUS_TYPE == MODULUS_TYPE_MERSENNE && TEST_TYPE == TEST_TYPE_PRIMALITY)
 			iseed = 4;
-		else	// Pepin test: If using G-check, init these = 3 rather than = PRP_BASE, since for Fermat moduli, PRP_BASE
-			iseed = b[0] = d[0] = s1 = s2 = s3 = 3;	// instead is used to implement the random-residue-shift offset scheme
+		else {	// Pepin test: If using G-check, init these = 3 rather than = PRP_BASE, since for Fermat moduli, PRP_BASE
+			iseed = s1 = s2 = s3 = 3;	// instead is used to implement the random-residue-shift offset scheme.
+			// b[] and d[] are only allocated when the Gerbicz check is on; LowMem = 2 turns it off:
+			if(b) b[0] = 3;
+			if(d) d[0] = 3;
+		}
 
 		// In theory could allow residue-shift during P-1, at least in stage 1, but in practice need the BASE_MULTIPLIER_BITS array
 		// to hold the part of the stage 1 prime-powers product needed for the current iteration interval of the stage 1 powering:
