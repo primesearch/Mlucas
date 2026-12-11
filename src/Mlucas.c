@@ -6801,7 +6801,7 @@ int append_result_line(const char *fname, const char *line)
 			result_line_sans_timestamp(in, have, sizeof(have));
 			if(!strcmp(have, want)) {
 				fclose(fptr);
-				snprintf(msg,sizeof(msg), "INFO: %s already holds this result (a relaunch after the run was stopped before it could update its worktodo file) ... not adding it again.\n",fname);
+				snprintf(msg,sizeof(msg), "INFO: %s already holds an identical result line (e.g. from a relaunch after the run was stopped before it could update its worktodo file) ... not adding it again.\n",fname);
 				mlucas_fprint(msg,1);
 				return 0;
 			}
