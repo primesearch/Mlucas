@@ -33,6 +33,20 @@
 extern "C" {
 #endif
 
+/* x, carried from one asm statement to the next in the 8- and 16-way SIMD modpows (twopmodq78_3WORD_DOUBLE_q8, _q16):
+the asm statement before the modpow loop leaves x in registers, each loop-body macro takes it from and leaves it in those
+registers, and the statement after the loop reads it from them. Those registers have to be asm operands, bound to them by
+register variables the function declares (x78r<N>, in register xmm<N>/ymm<N>), rather than just clobbered by each statement:
+otherwise nothing tells the compiler x is live between the statements, and code it puts there - the loop control, or in a
+-fsanitize=thread build calls to the TSan runtime - may reuse the registers and corrupt x. The SSE2 8-way and the 16-way
+code carry x in 12 registers, the AVX 8-way code in 6. (The 4-way code passes its 6 registers as macro arguments.) */
+#define X78_REGS12_OUT		"=x" (x78r0), "=x" (x78r1), "=x" (x78r2), "=x" (x78r4), "=x" (x78r5), "=x" (x78r6), "=x" (x78r8), "=x" (x78r9), "=x" (x78r10), "=x" (x78r12), "=x" (x78r13), "=x" (x78r14)
+#define X78_REGS12_INOUT	"+x" (x78r0), "+x" (x78r1), "+x" (x78r2), "+x" (x78r4), "+x" (x78r5), "+x" (x78r6), "+x" (x78r8), "+x" (x78r9), "+x" (x78r10), "+x" (x78r12), "+x" (x78r13), "+x" (x78r14)
+#define X78_REGS12_IN		 "x" (x78r0),  "x" (x78r1),  "x" (x78r2),  "x" (x78r4),  "x" (x78r5),  "x" (x78r6),  "x" (x78r8),  "x" (x78r9),  "x" (x78r10),  "x" (x78r12),  "x" (x78r13),  "x" (x78r14)
+#define X78_REGS6_OUT		"=x" (x78r0), "=x" (x78r2), "=x" (x78r4), "=x" (x78r8), "=x" (x78r10), "=x" (x78r12)
+#define X78_REGS6_INOUT		"+x" (x78r0), "+x" (x78r2), "+x" (x78r4), "+x" (x78r8), "+x" (x78r10), "+x" (x78r12)
+#define X78_REGS6_IN		 "x" (x78r0),  "x" (x78r2),  "x" (x78r4),  "x" (x78r8),  "x" (x78r10),  "x" (x78r12)
+
 /* 4-operand SSE2 and 8-operand AVX modmul require 64-bit GCC build: */
 
 #if defined(USE_SSE2) && defined(COMPILER_TYPE_GCC) && (OS_BITS == 64)
@@ -432,7 +446,10 @@ extern "C" {
 		"movq	%[__pow2],%%rcx		\n\t"\
 		"vbroadcastsd (%%rcx),%%ymm3\n\t"/* Power-of-2 initial shift multiplier ... After using, can overwrite with spill data */\
 	/* SQR_LOHI78_3WORD_DOUBLE_q16(). Inputs [a|c|e|g]lo0-2 enter in ymm[0-2,4-6,8-10,12-14], resp.: */\
-		"movq	%[__ax0],%%rax		\n\t"/* On entry, contains ymm-fold broadcast copies of the initial power of 2 value of x0^2 */\
+		"movq	%[__ax0],%%rax		\n\t"/* On entry, holds qinv << zshift as the zshift code before this macro left it, in the layout loaded here: */\
+		"vmovaps	     (%%rax),%%ymm0	\n\t	vmovaps	0x020(%%rax),%%ymm4	\n\t	vmovaps	0x040(%%rax),%%ymm8		\n\t	vmovaps	0x060(%%rax),%%ymm12	\n\t"\
+		"vmovaps	0x080(%%rax),%%ymm1	\n\t	vmovaps	0x0a0(%%rax),%%ymm5	\n\t	vmovaps	0x0c0(%%rax),%%ymm9		\n\t	vmovaps	0x0e0(%%rax),%%ymm13	\n\t"\
+		"vmovaps	0x100(%%rax),%%ymm2	\n\t	vmovaps	0x120(%%rax),%%ymm6	\n\t	vmovaps	0x140(%%rax),%%ymm10	\n\t	vmovaps	0x160(%%rax),%%ymm14	\n\t"\
 		"movq	%[__two26f],%%rbx	\n\t"\
 		/* MULL78 section below needs flo0,1,2 in ymm0,1,2: */\
 		/* flo = MULL78_3WORD_DOUBLE_q2(flo, fqinv): */\
@@ -549,7 +566,7 @@ extern "C" {
 			"vsubpd	%%ymm2,%%ymm1,%%ymm1		\n\t	vsubpd	%%ymm6,%%ymm5,%%ymm5		\n\t	vsubpd	%%ymm10,%%ymm9,%%ymm9		\n\t	vsubpd	%%ymm14,%%ymm13,%%ymm13		\n\t"/* fx1 -= fcy */\
 			"vmulpd	%%ymm7,%%ymm1,%%ymm1		\n\t	vmulpd	%%ymm7,%%ymm5,%%ymm5		\n\t	vmulpd	%%ymm7,%%ymm9,%%ymm9		\n\t	vmulpd	%%ymm7,%%ymm13,%%ymm13		\n\t"/* fx1 *= two26f */\
 		/* fx0,1,2 in ymm[0,1,2],[4,5,6],[8,9,10],[12,13,14] */\
-			:					/* outputs: none */\
+			: X78_REGS12_OUT	/* x - see the X78_REGS* comment in twopmodq80.h */\
 			: [__aq0]	 "m" (Xaq0)	/* All inputs from memory addresses here */\
 			 ,[__aqinv0] "m" (Xaqinv0)	\
 			 ,[__ax0]	 "m" (Xax0)		\
@@ -558,7 +575,7 @@ extern "C" {
 			 ,[__pshift] "m" (Xpshift)	\
 			 ,[__j]		 "m" (Xj)		\
 			 ,[__pow2]	 "m" (Xpow2)	\
-			: "cc","memory","cl","rax","rbx","rcx","rdx","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15"	/* Clobbered registers */\
+			: "cc","memory","cl","rax","rbx","rcx","rdx","xmm3","xmm7","xmm11","xmm15"	/* Clobbered registers */\
 		);\
 		}
 
@@ -745,14 +762,14 @@ extern "C" {
 			"vroundpd $0,%%ymm2,%%ymm2			\n\t	vroundpd $0,%%ymm6,%%ymm6			\n\t	vroundpd $0,%%ymm10,%%ymm10				\n\t vroundpd $0,%%ymm14,%%ymm14				\n\t"/* fx2 = fcy (no divide by 2^26) */\
 			"vsubpd	%%ymm2,%%ymm1,%%ymm1		\n\t	vsubpd	%%ymm6,%%ymm5,%%ymm5		\n\t	vsubpd	%%ymm10,%%ymm9,%%ymm9			\n\t vsubpd	%%ymm14,%%ymm13,%%ymm13				\n\t"/* fx1 -= fcy */\
 			"vmulpd	%%ymm7,%%ymm1,%%ymm1		\n\t	vmulpd	%%ymm7,%%ymm5,%%ymm5		\n\t	vmulpd	%%ymm7,%%ymm9,%%ymm9			\n\t vmulpd	%%ymm7,%%ymm13,%%ymm13				\n\t"/* fx1 *= two26f */\
-			:					/* outputs: none */\
+			: X78_REGS12_INOUT	/* x - see the X78_REGS* comment in twopmodq80.h */\
 			: [__aq0]	 "m" (Xaq0)	/* All inputs from memory addresses here */\
 			 ,[__aqinv0] "m" (Xaqinv0)	\
 			 ,[__ax0]	 "m" (Xax0)		\
 			 ,[__two26i] "m" (Xtwo26i)	\
 			 ,[__pshift] "m" (Xpshift)	\
 			 ,[__j]		 "m" (Xj)		\
-			: "cc","memory","cl","rax","rbx","rcx","rdx","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15"	/* Clobbered registers */\
+			: "cc","memory","cl","rax","rbx","rcx","rdx","xmm3","xmm7","xmm11","xmm15"	/* Clobbered registers */\
 		);\
 		}
 
@@ -953,14 +970,14 @@ extern "C" {
 			"vroundpd $0,%%ymm2,%%ymm2			\n\t	vroundpd $0,%%ymm6,%%ymm6			\n\t	vroundpd $0,%%ymm10,%%ymm10			\n\t	vroundpd $0,%%ymm14,%%ymm14			\n\t"/* fx2 = fcy (no divide by 2^26) */\
 			"vsubpd	%%ymm2,%%ymm1,%%ymm1		\n\t	vsubpd	%%ymm6,%%ymm5,%%ymm5		\n\t	vsubpd	%%ymm10,%%ymm9,%%ymm9		\n\t	vsubpd	%%ymm14,%%ymm13,%%ymm13		\n\t"/* fx1 -= fcy */\
 			"vmulpd	%%ymm7,%%ymm1,%%ymm1		\n\t	vmulpd	%%ymm7,%%ymm5,%%ymm5		\n\t	vmulpd	%%ymm7,%%ymm9,%%ymm9		\n\t	vmulpd	%%ymm7,%%ymm13,%%ymm13		\n\t"/* fx1 *= two26f */\
-			:					/* outputs: none */\
+			: X78_REGS12_INOUT	/* x - see the X78_REGS* comment in twopmodq80.h */\
 			: [__aq0]	 "m" (Xaq0)	/* All inputs from memory addresses here */\
 			 ,[__aqinv0] "m" (Xaqinv0)	\
 			 ,[__ax0]	 "m" (Xax0)		\
 			 ,[__two26i] "m" (Xtwo26i)	\
 			 ,[__pshift] "m" (Xpshift)	\
 			 ,[__j]		 "m" (Xj)		\
-			: "cc","memory","cl","rax","rbx","rcx","rdx","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15"	/* Clobbered registers */\
+			: "cc","memory","cl","rax","rbx","rcx","rdx","xmm3","xmm7","xmm11","xmm15"	/* Clobbered registers */\
 		);\
 		}
 
@@ -1184,11 +1201,11 @@ extern "C" {
 			"/* Move high 2 words of result into input registers expected by start of loop body: */\n\t"\
 			"vmovaps	%%ymm2,%%ymm4 /* fx2 */			\n\t	vmovaps	%%ymm10,%%ymm12	/* hx2 */	\n\t"\
 			"vmovaps	%%ymm1,%%ymm2 /* fx1 */			\n\t	vmovaps	%%ymm9 ,%%ymm10	/* hx1 */	\n\t"\
-			:					/* outputs: none */\
+			: X78_REGS6_INOUT	/* x - see the X78_REGS* comment in twopmodq80.h */\
 			: [__fq0] "m" (Xfq0)	/* All inputs from memory addresses here */\
 			 ,[__pshift] "m" (Xpshift)	\
 			 ,[__j]		"m" (Xj)		\
-			: "cc","memory","cl","rax","rcx","rdx","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15"	/* Clobbered registers */\
+			: "cc","memory","cl","rax","rcx","rdx","xmm1","xmm3","xmm5","xmm6","xmm9","xmm11","xmm13","xmm14","xmm15"	/* Clobbered registers */\
 		);\
 		}
 
@@ -1389,14 +1406,14 @@ extern "C" {
 			"roundpd $0,%%xmm2,%%xmm2		\n\t	roundpd $0,%%xmm6,%%xmm6		\n\t	roundpd $0,%%xmm10,%%xmm10		\n\t	roundpd $0,%%xmm14,%%xmm14	\n\t"/* fx2 = fcy (no divide by 2^26) */\
 			"subpd	%%xmm2,%%xmm1			\n\t	subpd	%%xmm6,%%xmm5			\n\t	subpd	%%xmm10,%%xmm9			\n\t	subpd	%%xmm14,%%xmm13		\n\t"/* fx1 -= fcy */\
 			"mulpd	%%xmm7,%%xmm1			\n\t	mulpd	%%xmm7,%%xmm5			\n\t	mulpd	%%xmm7,%%xmm9			\n\t	mulpd	%%xmm7,%%xmm13		\n\t"/* fx1 *= two26f */\
-			:					/* outputs: none */\
+			: X78_REGS12_INOUT	/* x - see the X78_REGS* comment in twopmodq80.h */\
 			: [__aq0]	 "m" (Xaq0)	/* All inputs from memory addresses here */\
 			 ,[__aqinv0] "m" (Xaqinv0)	\
 			 ,[__ax0]	 "m" (Xax0)		\
 			 ,[__two26i] "m" (Xtwo26i)	\
 			 ,[__pshift] "m" (Xpshift)	\
 			 ,[__j]		 "m" (Xj)		\
-			: "cc","memory","cl","rax","rbx","rcx","rdx","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15"	/* Clobbered registers */\
+			: "cc","memory","cl","rax","rbx","rcx","rdx","xmm3","xmm7","xmm11","xmm15"	/* Clobbered registers */\
 		);\
 		}
 
