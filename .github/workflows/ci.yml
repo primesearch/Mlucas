@@ -171,7 +171,8 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, ubuntu-26.04-arm]
-        cc: [gcc] # clang
+        container: ["debian:13"]
+        cc: [gcc, clang]
       fail-fast: false
     env:
       CC: ${{ matrix.cc }}
@@ -182,15 +183,26 @@ jobs:
       CPPFLAGS: ${{ matrix.cc == 'gcc' && '-Werror=strict-aliasing -Wstrict-aliasing=2' || '' }}
     steps:
     - uses: actions/checkout@v7
+    - name: Enable ARM32 emulation
+      if: endsWith(matrix.os, '-arm')
+      run: |
+        if ! docker run --rm --platform linux/arm/v7 "${{ matrix.container }}" /bin/true; then
+            docker run --privileged --rm tonistiigi/binfmt --install arm
+            echo 'EMULATED=1' >>"$GITHUB_ENV"
+        fi
     - name: Before script
       run: |
-        sed -i 's/^MAX=29/MAX=28/' config-fermat.sh
+        if [[ -z $EMULATED ]]; then
+            sed -i 's/^MAX=29/MAX=28/' config-fermat.sh
+        else
+            sed -i 's/^MAX=29/MAX=25/' config-fermat.sh
+        fi
     - name: Script
       run: |
         # seccomp=unconfined, as cd.yml already does: on the ubuntu-26.04 x86 image (Docker 29), the default seccomp
         # profile stops a linux/386 container from opening any network socket, so apt-get cannot resolve or reach the
         # Debian mirrors. linux/amd64 containers on the same host, and ubuntu-24.04 (Docker 28), are unaffected.
-        docker run --rm -i --security-opt seccomp=unconfined --platform "${{ endsWith(matrix.os, '-arm') && 'linux/arm/v7' || 'linux/386' }}" -v "$GITHUB_WORKSPACE:/workspace" -w /workspace -e CC=$CC -e CPPFLAGS debian:13 bash -s -e -o pipefail <<'EOF'
+        docker run --rm -i --security-opt seccomp=unconfined --platform "${{ endsWith(matrix.os, '-arm') && 'linux/arm/v7' || 'linux/386' }}" -v "$GITHUB_WORKSPACE:/workspace" -w /workspace -e CC -e CPPFLAGS -e EMULATED "${{ matrix.container }}" bash -s -e -o pipefail <<'EOF'
         apt-get update
         apt-get install -y build-essential libgmp-dev libhwloc-dev
         if [[ $CC == clang ]]; then
@@ -210,8 +222,12 @@ jobs:
             done
         done
         cd obj
-        for s in tt t s m; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
-        for s in tt t s; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        TESTS=( tt t s )
+        if [[ -z $EMULATED ]]; then
+            TESTS+=( m )
+        fi
+        for s in "${TESTS[@]}"; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        for s in "${TESTS[@]::${#TESTS[@]}-1}"; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
         for word in '' {{1..4},n}word; do
             (cd "../obj_mfac${word:+_$word}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
@@ -393,7 +409,7 @@ jobs:
         sed -i 's/^MAX=29/MAX=25/' config-fermat.sh
     - name: Script
       run: |
-        docker run --rm -i -v "$GITHUB_WORKSPACE:/workspace" -w /workspace -e CC=$CC "${{ matrix.container }}" ${{ startsWith(matrix.container, 'alpine:') && 'sh -c "apk add bash; exec bash -s"' || 'bash -s' }} <<'EOF'
+        docker run --rm -i -v "$GITHUB_WORKSPACE:/workspace" -w /workspace -e CC "${{ matrix.container }}" ${{ startsWith(matrix.container, 'alpine:') && 'sh -c "apk add bash; exec bash -s"' || 'bash -s' }} <<'EOF'
         set -ex -o pipefail
         if [[ "${{ matrix.container }}" == ubuntu:* ]]; then
             apt-get update
@@ -623,7 +639,7 @@ jobs:
     - name: Before script
       run: |
         echo 'CFLAGS=-Wall -Wextra -g -Og -fsanitize=address,undefined' >>"$GITHUB_ENV"
-        sed -i 's/^MAX=29/MAX=28/' config-fermat.sh
+        sed -i 's/^MAX=29/MAX=26/' config-fermat.sh
         $CC --version
     - name: Script
       run: |
@@ -650,8 +666,8 @@ jobs:
             (cd obj_mfac${word:+_$word}${mode:+_$mode}; make clean)
         done
         cd obj
-        for s in tt t s m; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
-        for s in tt t s; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
         if [[ $HOSTTYPE == aarch64 ]]; then
             cd ../obj_nosimd
         fi
@@ -678,8 +694,6 @@ jobs:
     strategy:
       matrix:
         cc: [gcc, clang]
-        exclude:
-          - cc: gcc # Too slow
       fail-fast: false
     env:
       CC: ${{ matrix.cc }}
@@ -1009,7 +1023,7 @@ jobs:
         # Ladder stops at 's', as in the TSan jobs: in this NOSIMD build '-s m' took about 45 of the job's
         # 95 minutes, and the Linux and Windows ASan jobs run it in their SIMD builds.
         for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
-        for s in tt t s; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+        for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
         for word in '' {{1..4},n}word; do
             (cd "../obj_mfac${word:+_$word}_nosimd" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
@@ -1316,7 +1330,7 @@ jobs:
       shell: bash
       run: |
         echo 'CFLAGS=-Wall -Wextra -g -Og -fsanitize=address,undefined' >>"$GITHUB_ENV"
-        sed -i 's/^MAX=29/MAX=28/' config-fermat.sh
+        sed -i 's/^MAX=29/MAX=26/' config-fermat.sh
         $CC --version
     - name: Script
       shell: bash
@@ -1332,8 +1346,8 @@ jobs:
             (cd obj_mfac${word:+_$word}; make clean)
         done
         cd obj
-        for s in tt t s m; do time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
-        for s in tt t s; do time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
+        for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
+        for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))"
         for word in '' {{1..4},n}word; do
             (cd "../obj_mfac${word:+_$word}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)

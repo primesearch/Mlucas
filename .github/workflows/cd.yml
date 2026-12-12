@@ -40,6 +40,12 @@ jobs:
       run: |
           wget -nv 'https://download.open-mpi.org/release/hwloc/v2.14/hwloc-2.14.0.tar.bz2'
           tar -xf hwloc-2.14.0.tar.bz2
+    - name: Enable ARM32 emulation
+      if: matrix.platform == 'linux/arm/v7'
+      run: |
+        if ! docker run --rm --platform "${{ matrix.platform }}" "${{ matrix.container }}" /bin/true; then
+            docker run --privileged --rm tonistiigi/binfmt --install arm
+        fi
     - name: Script
       run: |
         docker run --rm -i --security-opt seccomp=unconfined --platform "${{ matrix.platform }}" -v "$GITHUB_WORKSPACE:/workspace" -w /workspace "${{ matrix.container }}" bash -s -e -o pipefail <<'EOF'
