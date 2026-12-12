@@ -2595,6 +2595,14 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 						snprintf(cbuf,sizeof(cbuf), "%s is a (probable) new MERSENNE PRIME!!!\nPlease send e-mail to ewmayer@aol.com and woltman@alum.mit.edu.\n",PSTRING);
 						mlucas_fprint(cbuf,1);
 					}
+					// The JSON result line goes to the results file for a prime just as for a composite, or it
+					// never reaches the server - least of all for a new prime:
+					snprintf(cbuf,sizeof(cbuf), "If using the manual results submission form at mersenne.org, paste the following JSON-formatted results line:\n%s\n",g_cstr);
+					mlucas_fprint(cbuf,1);
+					fp = mlucas_fopen(OFILE,"a");
+					if(fp) {
+						fprintf(fp,"\n%s",g_cstr); fclose(fp); fp = 0x0;
+					}
 				}
 				else
 					ASSERT(0, "Unsupported modulus type!");
