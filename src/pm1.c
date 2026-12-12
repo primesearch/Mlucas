@@ -1134,7 +1134,13 @@ based on iteration count versus PM1_S1_PROD_BITS as computed from the B1 bound, 
 	}
 
 	// Oct 2021: For small q0 and large #bufs, qlo can underflow, so check!
+	// Round q0 the way the stage 2 setup below does for a fresh start (qlo = B2_start): to the nearest multiple
+	// of bigstep, not the next one up. Otherwise a B2_start that is already a multiple of bigstep (e.g. B1 = 10080,
+	// D = 840) gets a q0 one bigstep too high here, the limit allows one D-interval pair too many, and the
+	// qlo-underflow assertion below fires. A restart's qlo is >= B2_start, so its q0 is never lower than this one.
 	q0 = B2_start + bigstep - B2_start%bigstep;
+	if(B2_start > bigstep/2 && q0 > (B2_start + bigstep/2)) q0 -= bigstep;
+	if(q0 > B2_start + bigstep/2) q0 -= bigstep;
 	if(q0 <= (m/2+1)*(uint64)bigstep) {	// Don't have m2 yet
 		// Max #bufs computed by recasting if() expression as equality and solving for m, then decrementing m to
 		// ensure result m satisfies q0 < (m/2+1)*bigstep (note strictly less-than!) and using PM1_S2_NBUF = m*num_b:
