@@ -395,7 +395,7 @@ uint32	ernstMain
 /*...scalars and fixed-size arrays...	*/
 	uint32 i,j,k = 0;
 	/* TODO: some of these need to become 64-bit: */
-	uint32 dum = 0,findex = 0,ierr = 0,ilo = 0,ihi = 0,iseed,isprime,kblocks = 0,maxiter = 0,n = 0,npad = 0;
+	uint32 assigned_prp_base = 0,dum = 0,findex = 0,ierr = 0,ilo = 0,ihi = 0,iseed,isprime,kblocks = 0,maxiter = 0,n = 0,npad = 0;
 	uint64 itmp64,cy, s1 = 0ull,s2 = 0ull,s3 = 0ull;	// s1,2,3: Triply-redundant whole-array checksum on b,c-arrays used in the G-check
 	uint32 mode_flag = 0, first_sub = 0, last_sub;
 	/* Exponent of number to be tested - note that for trial-factoring, we represent p
@@ -1299,6 +1299,10 @@ with the default #threads = 1 and affinity set to logical core 0, unless user ov
 	/*...calculate the unpadded runlength...	*/
 	n = kblocks << 10;
 
+	// A savefile read replaces PRP_BASE with the file's base; keep the assignment's for a run that starts over.
+	// (Set here, before SETUP_FFT, which the savefile read jumps back to on an FFT-length change.)
+	assigned_prp_base = PRP_BASE;
+
 	/* Make sure the FFT length and radix set are supported: */
 	if(INTERACT)
 	{
@@ -1548,7 +1552,7 @@ READ_RESTART_FILE:
 				}
 			}
 			// If user attempts to restart run with different PRP base than it was started with, ignore the new value and continue with the initial one:
-			if(TEST_TYPE == TEST_TYPE_PRP && dum != PRP_BASE) {
+			if(TEST_TYPE == TEST_TYPE_PRP && dum != PRP_BASE && ilo > 0) {
 				fprintf(stderr,"INFO: User-specified PRP-test base %u differs from value of %u read from savefile %s ... using the latter.\n",dum,PRP_BASE,g_cstr);
 			}
 			// If FFT-length-in-K field returns nonzero and is greater than kblocks (e.g. if ROEs caused switch to larger FFT length),
@@ -1611,12 +1615,23 @@ READ_RESTART_FILE:
 				s1 = sum64(b_uint64_ptr, n); s2 = s3 = s1;	// Init triply-redundant checksum of G-checkproduct
 			}
 		  }
-			ASSERT(ilo > 0,"Require ilo > 0!");
-			ihi = ilo+ITERS_BETWEEN_CHECKPOINTS;
-			/* If for some reason last checkpoint was at a non-multiple of ITERS_BETWEEN_CHECKPOINTS, round down: */
-			ihi-= ihi%ITERS_BETWEEN_CHECKPOINTS;
-			// Will check below: if ihi > maxiter, will reset == maxiter
-			restart = TRUE;
+			if(ilo == 0) {	// Holds no completed iterations - written by an interrupt that arrived before the first one finished.
+				// Formerly an assertion, which every relaunch then hit again. Nothing is lost by starting over:
+				snprintf(cbuf,sizeof(cbuf), "INFO: restart file %s holds no completed iterations ... starting run from scratch.\n",g_cstr);
+				mlucas_fprint(cbuf,1);
+				restart = FALSE;
+				// The read replaced the assignment's PRP base with the file's; a run from scratch uses the assignment's:
+				PRP_BASE = assigned_prp_base;
+				// Likewise RES_SHIFT, which holds the file's shift: with 0, the seeding below applies the -shift value, or a
+				// random shift if none was given, as for any fresh start:
+				RES_SHIFT = 0ull;
+			} else {
+				ihi = ilo+ITERS_BETWEEN_CHECKPOINTS;
+				/* If for some reason last checkpoint was at a non-multiple of ITERS_BETWEEN_CHECKPOINTS, round down: */
+				ihi-= ihi%ITERS_BETWEEN_CHECKPOINTS;
+				// Will check below: if ihi > maxiter, will reset == maxiter
+				restart = TRUE;
+			}
 			/*** already closed restart file ***/
 		}
 		else /* if(!fp) */
@@ -1661,6 +1676,10 @@ READ_RESTART_FILE:
 		if(b) memset(b, 0, npad*sizeof(double));
 		if(c) memset(c, 0, npad*sizeof(double));
 		if(d) memset(d, 0, npad*sizeof(double));
+		// The Gerbicz-check shift is recomputed at the first check only for a nonzero RES_SHIFT, so with a zero shift
+		// whatever value it holds is used as is. Clear it: it may be left over from an earlier assignment, or read from
+		// a discarded iteration-0 savefile that was written with one.
+		GCHECK_SHIFT = 0ull;
 
 		/* Always use 3 as the p-1 and Pepin-test seed, and 4 for the LL-test seed. For PRP-test, use seed set in worktodo assignment line: */
 		if(TEST_TYPE == TEST_TYPE_PM1) {
@@ -2112,6 +2131,14 @@ READ_RESTART_FILE:
 		// 'if(ierr == ERR_INTERRUPT) exit(0);' after the savefile has been safely written and fclosed).
 		if(ierr == ERR_INTERRUPT) {
 			ihi = ROE_ITER;	// Last-iteration-completed-before-interrupt saved here; savefile is written for this iter
+			// The handlers are installed once per process, so a signal can arrive before the first iteration of a later
+			// assignment (or of a restart from scratch) completes. There is nothing to save then; a savefile at iteration 0
+			// would only make the relaunch start over, so leave any existing one alone and exit:
+			if(ihi == 0) {
+				snprintf(cbuf,sizeof(cbuf),"Received signal %d before the first iteration completed: no savefile to write, exiting.\n",(int)MLUCAS_INTERRUPT_SIGNO);
+				mlucas_fprint(cbuf,1);
+				exit(0);
+			}
 			// Report the signal safely here on the main thread (the async handler only recorded the number):
 			const char *signame;
 			switch(MLUCAS_INTERRUPT_SIGNO) {
