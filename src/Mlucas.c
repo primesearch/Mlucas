@@ -395,7 +395,7 @@ uint32	ernstMain
 /*...scalars and fixed-size arrays...	*/
 	uint32 i,j,k = 0;
 	/* TODO: some of these need to become 64-bit: */
-	uint32 dum = 0,findex = 0,ierr = 0,ilo = 0,ihi = 0,iseed,isprime,kblocks = 0,maxiter = 0,n = 0,npad = 0;
+	uint32 assigned_prp_base = 0,dum = 0,findex = 0,ierr = 0,ilo = 0,ihi = 0,iseed,isprime,kblocks = 0,maxiter = 0,n = 0,npad = 0;
 	uint64 itmp64,cy, s1 = 0ull,s2 = 0ull,s3 = 0ull;	// s1,2,3: Triply-redundant whole-array checksum on b,c-arrays used in the G-check
 	uint32 mode_flag = 0, first_sub = 0, last_sub;
 	/* Exponent of number to be tested - note that for trial-factoring, we represent p
@@ -1299,6 +1299,10 @@ with the default #threads = 1 and affinity set to logical core 0, unless user ov
 	/*...calculate the unpadded runlength...	*/
 	n = kblocks << 10;
 
+	// A savefile read replaces PRP_BASE with the file's base; keep the assignment's for a run that starts over.
+	// (Set here, before SETUP_FFT, which the savefile read jumps back to on an FFT-length change.)
+	assigned_prp_base = PRP_BASE;
+
 	/* Make sure the FFT length and radix set are supported: */
 	if(INTERACT)
 	{
@@ -1548,7 +1552,7 @@ READ_RESTART_FILE:
 				}
 			}
 			// If user attempts to restart run with different PRP base than it was started with, ignore the new value and continue with the initial one:
-			if(TEST_TYPE == TEST_TYPE_PRP && dum != PRP_BASE) {
+			if(TEST_TYPE == TEST_TYPE_PRP && dum != PRP_BASE && ilo > 0) {
 				fprintf(stderr,"INFO: User-specified PRP-test base %u differs from value of %u read from savefile %s ... using the latter.\n",dum,PRP_BASE,g_cstr);
 			}
 			// If FFT-length-in-K field returns nonzero and is greater than kblocks (e.g. if ROEs caused switch to larger FFT length),
@@ -1616,6 +1620,8 @@ READ_RESTART_FILE:
 				snprintf(cbuf,sizeof(cbuf), "INFO: restart file %s holds no completed iterations ... starting run from scratch.\n",g_cstr);
 				mlucas_fprint(cbuf,1);
 				restart = FALSE;
+				// The read replaced the assignment's PRP base with the file's; a run from scratch uses the assignment's:
+				PRP_BASE = assigned_prp_base;
 			} else {
 				ihi = ilo+ITERS_BETWEEN_CHECKPOINTS;
 				/* If for some reason last checkpoint was at a non-multiple of ITERS_BETWEEN_CHECKPOINTS, round down: */
