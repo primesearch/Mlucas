@@ -416,6 +416,7 @@ uint32	ernstMain
 	char *cptr = 0x0, *endp, gcd_str[STR_MAX_LEN], aid[33] = "\0";	// 32-hexit Primenet assignment id needs 33rd char for \0
 /*...initialize logicals and factoring parameters...	*/
 	int restart = FALSE, use_lowmem = 0, check_interval = 0;
+	uint32 gcheck_passed_ihi = 0;	// Iteration of the last Gerbicz check that passed; only that state may go to the .G file
 
 #if INCLUDE_TF
 	uint32 bit_depth_todo = 0;
@@ -1508,6 +1509,7 @@ with the default #threads = 1 and affinity set to logical core 0, unless user ov
 	}
 
 READ_RESTART_FILE:
+	gcheck_passed_ihi = 0;	// Whatever we resume from, nothing past it has been checked yet
 
 	if(!INTERACT)	// Only do the restart-file stuff if it's not a self-test
 	{	// 27 Nov 2021: If hit successive G-check errors, on try 2 g_cstr already has the .G extension, end up with doubled .G.G and
@@ -1622,7 +1624,15 @@ READ_RESTART_FILE:
 		else /* if(!fp) */
 		{
 			/* If we're on the primary restart file, set up for secondary: */
-			if(ierr == ERR_GERBICZ_CHECK || s2_continuation) {	// Secondary savefile only exists for regular checkpoint files
+			if(ierr == ERR_GERBICZ_CHECK) {
+				/* No last-good-Gerbicz-check file: no check has passed yet (the first check failed, or an interrupt came
+				before it), so there is no checked state to roll back to. Start over, as the failure message says, rather
+				than moving on to the next assignment, which would delete this one from the worktodo file unfinished: */
+				snprintf(cbuf,sizeof(cbuf), "INFO: Last-good-Gerbicz-check file %s not found...restarting run from scratch.\n",g_cstr);
+				mlucas_fprint(cbuf,1);
+				strcpy(g_cstr, RESTARTFILE);
+				ierr = 0; restart = FALSE;
+			} else if(s2_continuation) {	// Secondary savefile only exists for regular checkpoint files
 				snprintf(cbuf,sizeof(cbuf), "INFO: Needed restart file %s not found...moving on to next assignment in %s.\n",g_cstr,WORKFILE);
 				mlucas_fprint(cbuf,1);
 				goto GET_NEXT_ASSIGNMENT;
@@ -1634,9 +1644,6 @@ READ_RESTART_FILE:
 			} else {
 				sprintf(cbuf, "INFO: no restart file found...starting run from scratch.\n");
 				mlucas_fprint(cbuf,1);
-				if(ierr == ERR_GERBICZ_CHECK) {
-					ierr = 0; restart = FALSE;
-				}
 			}
 		}	/* endif(fp) */
 	}	/* endif(!INTERACT)	*/
@@ -2289,6 +2296,7 @@ READ_RESTART_FILE:
 					goto READ_RESTART_FILE;
 				}
 			}
+			gcheck_passed_ihi = ihi;	// Only reached if the check passed: a failure jumps to READ_RESTART_FILE above
 		}
 
 		/* Make sure we start with primary restart file: */
@@ -2339,7 +2347,13 @@ READ_RESTART_FILE:
 		// whose content gets updated that frequently but whose name remains fixed:
 		RESTARTFILE[0] = ((MODULUS_TYPE == MODULUS_TYPE_MERSENNE) ? 'p' : 'f');
 		if(DO_GCHECK) {
-			if(ihi%ITERS_BETWEEN_GCHECKS == 0) {
+			/* The .G file is the last-good state that a failed check rolls back to, so it may only ever hold a residue and
+			checkproduct that passed a check. ihi being a multiple of ITERS_BETWEEN_GCHECKS does not mean the check ran: it is
+			skipped when an interrupt arrives, and an interrupt checkpoint can land on such an ihi - if the signal comes during
+			the last subinterval of a check interval, or between its last squaring and the checkproduct update, the latter of
+			which leaves b[] one update short. Writing that unchecked state here made every later check fail, and the rollback
+			then restarted from it each time, so the run never finished. Require a check that passed at this very iteration: */
+			if(ihi%ITERS_BETWEEN_GCHECKS == 0 && gcheck_passed_ihi == ihi) {
 				strcpy(g_cstr, RESTARTFILE);
 				strcat(g_cstr, ".G");
 				fp = mlucas_fopen(g_cstr, "wb");
