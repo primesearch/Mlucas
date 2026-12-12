@@ -1622,6 +1622,9 @@ READ_RESTART_FILE:
 				restart = FALSE;
 				// The read replaced the assignment's PRP base with the file's; a run from scratch uses the assignment's:
 				PRP_BASE = assigned_prp_base;
+				// Likewise RES_SHIFT, which holds the file's shift: with 0, the seeding below applies the -shift value, or a
+				// random shift if none was given, as for any fresh start:
+				RES_SHIFT = 0ull;
 			} else {
 				ihi = ilo+ITERS_BETWEEN_CHECKPOINTS;
 				/* If for some reason last checkpoint was at a non-multiple of ITERS_BETWEEN_CHECKPOINTS, round down: */
