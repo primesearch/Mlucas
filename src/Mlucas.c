@@ -404,7 +404,7 @@ uint32	ernstMain
 	is the iteration count that update corresponds to, and gchk_first_sub the first_sub value in effect at
 	that point (needed for the [d] mode_flag, since the update may not be in the final iteration interval).
 	gchk_nfail bounds the retry count, so a persistent (non-transient) final-check failure cannot spin: */
-	uint32 gchk_final = FALSE, gchk_iter = 0, gchk_first_sub = 0, gchk_nfail = 0, gchk_fail_iter = 0, loop_exit = 0;
+	uint32 gchk_final = FALSE, gchk_iter = 0, gchk_first_sub = 0, gchk_nfail = 0, gchk_fail_iter = 0, loop_exit = 0, keep_running = 1;
 	/* Exponent of number to be tested - note that for trial-factoring, we represent p
 	strictly in string[STR_MAX_LEN] form in this module, only converting it to numeric
 	form in the factoring module. For all other types of assignments uint64 should suffice: */
@@ -2194,10 +2194,13 @@ READ_RESTART_FILE:
 		loop_exit = (ihi == maxiter) && (INTERACT || (TEST_TYPE != TEST_TYPE_PM1 && !(TEST_TYPE == TEST_TYPE_PRIMALITY && MODULUS_TYPE == MODULUS_TYPE_FERMAT)));
 		if(loop_exit && !gchk_final)
 				break;
-		/* v21: A signal that arrives after the final interval's last squaring has been polled leaves no ierr, but its
-		cleared MLUCAS_KEEP_RUNNING skips the end-of-run check below, after which the deferred exit would report the
-		result unchecked. Exit as for an interrupt anywhere else in the final interval, without a result or savefile: */
-		if(loop_exit && gchk_final && !MLUCAS_KEEP_RUNNING) {
+		/* v21: A signal that arrives after the interval's last squaring has been polled leaves no ierr, but its
+		cleared MLUCAS_KEEP_RUNNING skips the end-of-run check below. The run would then report the result unchecked -
+		via the deferred exit for PRP, via the final-residue checkpoint write for Pepin, which also overwrites the
+		savefiles with the unchecked final state. Exit as for an interrupt anywhere else in the final interval, without
+		a result or savefile. Read the flag once, so this exit and the check's gate below cannot disagree about it: */
+		keep_running = MLUCAS_KEEP_RUNNING;
+		if(gchk_final && !keep_running) {
 			snprintf(cbuf,sizeof(cbuf),"Received signal %d before the end-of-run Gerbicz check: exiting without a result; the relaunch resumes from iteration %u and redoes the check.\n",(int)MLUCAS_INTERRUPT_SIGNO,ilo);
 			mlucas_fprint(cbuf,1);
 			exit(0);
@@ -2217,7 +2220,7 @@ READ_RESTART_FILE:
 		*/
 		i = ITERS_BETWEEN_GCHECKS; j = ITERS_BETWEEN_GCHECK_UPDATES;
 		if(!gchk_final) gchk_iter = ihi;
-		if(MLUCAS_KEEP_RUNNING && DO_GCHECK && (gchk_final || ((ilo/j < ihi/j) && (ihi % i) == 0))) {
+		if(keep_running && DO_GCHECK && (gchk_final || ((ilo/j < ihi/j) && (ihi % i) == 0))) {
 			// Un-updated copy of the checkproduct saved in [d]; square that ITERS_BETWEEN_GCHECK_UPDATES times...
 			/*
 			Mar 2022: User hit assertion-exit below ... had set CheckInterval = 1000 = ITERS_BETWEEN_GCHECK_UPDATES,
