@@ -1624,7 +1624,15 @@ READ_RESTART_FILE:
 		else /* if(!fp) */
 		{
 			/* If we're on the primary restart file, set up for secondary: */
-			if(ierr == ERR_GERBICZ_CHECK || s2_continuation) {	// Secondary savefile only exists for regular checkpoint files
+			if(ierr == ERR_GERBICZ_CHECK) {
+				/* No last-good-Gerbicz-check file: no check has passed yet (the first check failed, or an interrupt came
+				before it), so there is no checked state to roll back to. Start over, as the failure message says, rather
+				than moving on to the next assignment, which would delete this one from the worktodo file unfinished: */
+				snprintf(cbuf,sizeof(cbuf), "INFO: Last-good-Gerbicz-check file %s not found...restarting run from scratch.\n",g_cstr);
+				mlucas_fprint(cbuf,1);
+				strcpy(g_cstr, RESTARTFILE);
+				ierr = 0; restart = FALSE;
+			} else if(s2_continuation) {	// Secondary savefile only exists for regular checkpoint files
 				snprintf(cbuf,sizeof(cbuf), "INFO: Needed restart file %s not found...moving on to next assignment in %s.\n",g_cstr,WORKFILE);
 				mlucas_fprint(cbuf,1);
 				goto GET_NEXT_ASSIGNMENT;
@@ -1636,9 +1644,6 @@ READ_RESTART_FILE:
 			} else {
 				sprintf(cbuf, "INFO: no restart file found...starting run from scratch.\n");
 				mlucas_fprint(cbuf,1);
-				if(ierr == ERR_GERBICZ_CHECK) {
-					ierr = 0; restart = FALSE;
-				}
 			}
 		}	/* endif(fp) */
 	}	/* endif(!INTERACT)	*/
