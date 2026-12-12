@@ -101,7 +101,7 @@ For the do-it-yourselfers, the manual build and tune flow follows below.
 
 1. Verify that the dependencies above are installed. On Debian and Ubuntu, run: `sudo apt update` and `sudo apt install build-essential libgmp-dev libhwloc-dev`.
 2. If one has git installed, just run: `git clone https://github.com/primesearch/Mlucas.git`. Otherwise, download the latest archive: `wget https://github.com/primesearch/Mlucas/archive/main.tar.gz` and then decompress the files: `tar -xzvf main.tar.gz`.
-3. To download AutoPrimeNet, run: `wget -nv https://raw.github.com/tdulcet/AutoPrimeNet/main/autoprimenet.py`. It needs Python 3 and the Requests library: `sudo apt install python3 python3-requests` (this does nothing if both are already installed).
+3. To download AutoPrimeNet, run: `wget -nv https://raw.github.com/tdulcet/AutoPrimeNet/main/autoprimenet.py`. It needs Python 3 and the Requests library. On Debian and Ubuntu, run: `sudo apt install python3 python3-requests` (this does nothing if both are already installed). On other distributions, install both with the distribution's package manager.
 
 #### macOS
 
