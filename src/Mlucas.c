@@ -1670,6 +1670,10 @@ READ_RESTART_FILE:
 		if(b) memset(b, 0, npad*sizeof(double));
 		if(c) memset(c, 0, npad*sizeof(double));
 		if(d) memset(d, 0, npad*sizeof(double));
+		// The Gerbicz-check shift is recomputed at the first check only for a nonzero RES_SHIFT, so with a zero shift
+		// whatever value it holds is used as is. Clear it: it may be left over from an earlier assignment, or read from
+		// a discarded iteration-0 savefile that was written with one.
+		GCHECK_SHIFT = 0ull;
 
 		/* Always use 3 as the p-1 and Pepin-test seed, and 4 for the LL-test seed. For PRP-test, use seed set in worktodo assignment line: */
 		if(TEST_TYPE == TEST_TYPE_PM1) {
