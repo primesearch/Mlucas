@@ -3391,7 +3391,7 @@ if(~pshift != p+78) {
 		  /* x, carried between the asm statements in these registers - see the x78r<N> comment at the top of twopmodq80.h: */
 		  #ifdef USE_AVX
 			typedef double x78_vec __attribute__((vector_size(32)));
-			register x78_vec x78r0 __asm__("ymm0"), x78r2 __asm__("ymm2"), x78r4 __asm__("ymm4"), x78r8 __asm__("ymm8"), x78r10 __asm__("ymm10"), x78r12 __asm__("ymm12");
+			register x78_vec x78r0 __asm__(X78_YMM(0)), x78r2 __asm__(X78_YMM(2)), x78r4 __asm__(X78_YMM(4)), x78r8 __asm__(X78_YMM(8)), x78r10 __asm__(X78_YMM(10)), x78r12 __asm__(X78_YMM(12));
 		  #else
 			typedef double x78_vec __attribute__((vector_size(16)));
 			register x78_vec x78r0 __asm__("xmm0"), x78r1 __asm__("xmm1"), x78r2 __asm__("xmm2"), x78r4 __asm__("xmm4"), x78r5 __asm__("xmm5"), x78r6 __asm__("xmm6"),
@@ -4905,8 +4905,8 @@ if(~pshift != p+78) {
 		  #endif
 			/* x, carried between the asm statements in these registers - see the x78r<N> comment at the top of twopmodq80.h: */
 			typedef double x78_vec __attribute__((vector_size(32)));
-			register x78_vec x78r0 __asm__("ymm0"), x78r1 __asm__("ymm1"), x78r2 __asm__("ymm2"), x78r4 __asm__("ymm4"), x78r5 __asm__("ymm5"), x78r6 __asm__("ymm6"),
-			                 x78r8 __asm__("ymm8"), x78r9 __asm__("ymm9"), x78r10 __asm__("ymm10"), x78r12 __asm__("ymm12"), x78r13 __asm__("ymm13"), x78r14 __asm__("ymm14");
+			register x78_vec x78r0 __asm__(X78_YMM(0)), x78r1 __asm__(X78_YMM(1)), x78r2 __asm__(X78_YMM(2)), x78r4 __asm__(X78_YMM(4)), x78r5 __asm__(X78_YMM(5)), x78r6 __asm__(X78_YMM(6)),
+			                 x78r8 __asm__(X78_YMM(8)), x78r9 __asm__(X78_YMM(9)), x78r10 __asm__(X78_YMM(10)), x78r12 __asm__(X78_YMM(12)), x78r13 __asm__(X78_YMM(13)), x78r14 __asm__(X78_YMM(14));
 
 		#if FAC_DEBUG
 			if(dbg) printf("%s with p = %" PRIu64 ", k[] = %" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",

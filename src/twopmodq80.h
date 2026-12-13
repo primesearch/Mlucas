@@ -41,7 +41,15 @@ otherwise nothing tells the compiler x is live between the statements, and code 
 -fsanitize=thread build calls to the TSan runtime - may reuse the registers and corrupt x. The SSE2 8-way and the 16-way
 code carry x in 12 registers (x78r0,1,2,4,5,6,8,9,10,12,13,14), the AVX 8-way code in 6 (x78r0,2,4,8,10,12): the load
 lists them as "=x" outputs, each loop-body macro as "+x" in-out operands, and the code after the loop as "x" inputs.
-(The 4-way code passes its 6 registers as macro arguments.) */
+(The 4-way code passes its 6 registers as macro arguments.)
+X78_YMM(n) names register ymm<n> for a 32-byte x78r<N> in the AVX code. Clang requires the name ymm<n> for that, but older
+GCC does not know it (GCC 4.8 rejects it with "invalid register name"). Every GCC accepts xmm<n>, and places a 32-byte
+register variable bound to it in all of ymm<n>, so GCC builds use that. */
+#ifdef __clang__
+	#define X78_YMM(n)	"ymm" #n
+#else
+	#define X78_YMM(n)	"xmm" #n
+#endif
 
 /* 4-operand SSE2 and 8-operand AVX modmul require 64-bit GCC build: */
 
