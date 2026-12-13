@@ -24,6 +24,20 @@
 
 #undef	USE_FMADD	// Need to add 100-bit modpow routines before enabling this for build of this file
 
+#ifdef __SIZEOF_INT128__
+/* Reference 256-bit product of x and y via the compiler's unsigned __int128, for the
+check of the imul_macro1.h 128-bit multiply macros at the top of test_fac(): */
+static void mul256_ref(uint128 x, uint128 y, uint128 *lo, uint128 *hi)
+{
+	unsigned __int128 p00 = (unsigned __int128)x.d0*y.d0, p01 = (unsigned __int128)x.d0*y.d1,
+		p10 = (unsigned __int128)x.d1*y.d0, p11 = (unsigned __int128)x.d1*y.d1,
+		mid = (p00 >> 64) + (uint64)p01 + (uint64)p10;	// < 3*2^64, so cannot overflow
+	p11 += (p01 >> 64) + (p10 >> 64) + (mid >> 64);
+	lo->d0 = (uint64)p00;	lo->d1 = (uint64)mid;
+	hi->d0 = (uint64)p11;	hi->d1 = (uint64)(p11 >> 64);
+}
+#endif
+
 /*
 Perform factor self-tests.
 */
@@ -159,30 +173,6 @@ int test_fac()
 		printf("TRYQ = %u\n", i);
 	#endif
 
-	/* THREE_OP128: */
-	#ifndef THREE_OP128
-	//	printf("THREE_OP128 not defined\n");
-	#elif(THREE_OP128 == 0)
-		printf("THREE_OP128 = FALSE\n");
-	#else
-		i = THREE_OP128;
-		printf("THREE_OP128 = %u\n", i);
-		/* iF NONZERO, Must = 1 : */
-		ASSERT((THREE_OP128 == 1),"THREE_OP128 Must = 0 or 1!");
-		/* Only relevant for TRYQ = 4 or 8: */
-		#if(TRYQ != 4 && TRYQ != 8)
-			#error	THREE_OP128 Only relevant for TRYQ = 4 or 8!
-		#endif
-		/* Only relevant for factoring up to 128 bits: */
-		#if(defined(P3WORD) || defined(P4WORD))
-			#error	THREE_OP128 Only relevant for factoring up to 128 bits!
-		#endif
-		/* Only relevant if using fully 128-bit modmul routines: */
-		#if USE_128x96 != 0
-			#error	THREE_OP128 Only relevant if using fully 128-bit modmul routines - undef USE_128x96 or set = 0!
-		#endif
-	#endif
-
 	/* NUM_SIEVING_PRIME: */
 	#ifndef NUM_SIEVING_PRIME
 		/* This flag is required: */
@@ -201,12 +191,6 @@ int test_fac()
 		printf("TF_CLASSES = %u\n", i);
 	#endif
 
-	/* MUL_LOHI64_SUBROUTINE: */
-	#ifndef MUL_LOHI64_SUBROUTINE
-	//	printf("MUL_LOHI64_SUBROUTINE not defined\n");
-	#else
-		printf("MUL_LOHI64_SUBROUTINE = true\n");
-	#endif
 
 	/* MULH64_FAST: */
 	#ifndef MULH64_FAST
@@ -324,6 +308,59 @@ int test_fac()
 
 #ifdef FACTOR_STANDALONE
 	printf("Mfactor self-tests:\n");
+#endif
+
+#ifdef __SIZEOF_INT128__
+	/****************************************************************************/
+	/* 128-bit multiply macros of imul_macro1.h vs unsigned __int128 arithmetic: */
+	/****************************************************************************/
+	/* Every combination of these words as x.d0, x.d1, y.d0, y.d1, 8 lanes at a time so the _q4/_q8
+	forms see the same inputs as the scalar ones. The words straddle the 32- and 64-bit boundaries,
+	and 3 * 0x5555555555555555 = 2^64-1 makes the low word of x.d1*y.d1 all-ones, which is where a
+	dropped carry into word 2 shows up. The word count is odd so that each x and y visits every lane.
+	Inputs are masked to each macro's documented range: x < 2^127 for SQR_LOHI127, y < 2^96 for MULH128x96: */
+	{
+		const uint64 w[] = {0ull, 1ull, 2ull, 3ull, 0xFFFFFFFFull, 0x100000000ull, 0x5555555555555555ull, 0xAAAAAAAAAAAAAAABull,
+			0x7FFFFFFFFFFFFFFFull, 0x8000000000000000ull, 0xFFFFFFFF00000000ull, 0xFFFFFFFFFFFFFFFEull, 0xFFFFFFFFFFFFFFFFull};
+		const uint32 nw = sizeof(w)/sizeof(w[0]), nxy = nw*nw*nw*nw;
+		uint128 x[8],y[8],x127[8],y96[8],lo[8],hi[8], pl[8],ph[8],sl[8],sh[8],s7l[8],s7h[8],p96l,p96h[8];
+		uint32 n,m;
+	// Compare lanes 0..nlane-1 of result res[] to reference ref[]; a, b are the inputs, for the message:
+	#define CHK_IMUL128(nlane, a, b, res, ref, name)\
+		for(j = 0; j < nlane; j++) {\
+			if(!CMPEQ128(res[j], ref[j])) {\
+				snprintf(cbuf0,STR_MAX_LEN, "%s(x = 0x%016" PRIX64 "_%016" PRIX64 ", y = 0x%016" PRIX64 "_%016" PRIX64 ") = 0x%016" PRIX64 "_%016" PRIX64 ", expected 0x%016" PRIX64 "_%016" PRIX64 "\n",\
+					name, a[j].d1,a[j].d0, b[j].d1,b[j].d0, res[j].d1,res[j].d0, ref[j].d1,ref[j].d0);\
+				ASSERT(0, cbuf0);\
+			}\
+		}
+		for(n = 0; n < ((nxy + 7) & ~7); n++) {	// Round up to whole 8-lane batches, wrapping around to the first inputs
+			j = n & 7;	m = n % nxy;
+			x[j].d0 = w[m%nw];	x[j].d1 = w[(m/nw)%nw];	y[j].d0 = w[(m/nw/nw)%nw];	y[j].d1 = w[m/nw/nw/nw];
+			x127[j].d0 = x[j].d0;	x127[j].d1 = x[j].d1 & 0x7FFFFFFFFFFFFFFFull;
+			y96 [j].d0 = y[j].d0;	y96 [j].d1 = y[j].d1 & 0x00000000FFFFFFFFull;
+			mul256_ref(x[j],y[j],&pl[j],&ph[j]);	mul256_ref(x[j],x[j],&sl[j],&sh[j]);
+			mul256_ref(x127[j],x127[j],&s7l[j],&s7h[j]);	mul256_ref(x[j],y96[j],&p96l,&p96h[j]);
+			if(j != 7) continue;
+			for(j = 0; j < 8; j++) { MUL_LOHI128(x[j],y[j],lo[j],hi[j]); }	CHK_IMUL128(8,x,y,lo,pl,"MUL_LOHI128.lo");	CHK_IMUL128(8,x,y,hi,ph,"MUL_LOHI128.hi");
+			for(j = 0; j < 8; j++) { MULL128(x[j],y[j],lo[j]); }	CHK_IMUL128(8,x,y,lo,pl,"MULL128");
+			MULL128_q4(x[0],y[0],lo[0], x[1],y[1],lo[1], x[2],y[2],lo[2], x[3],y[3],lo[3]);	CHK_IMUL128(4,x,y,lo,pl,"MULL128_q4");
+			MULL128_q8(x[0],y[0],lo[0], x[1],y[1],lo[1], x[2],y[2],lo[2], x[3],y[3],lo[3], x[4],y[4],lo[4], x[5],y[5],lo[5], x[6],y[6],lo[6], x[7],y[7],lo[7]);	CHK_IMUL128(8,x,y,lo,pl,"MULL128_q8");
+			for(j = 0; j < 8; j++) { MULH128(x[j],y[j],hi[j]); }	CHK_IMUL128(8,x,y,hi,ph,"MULH128");
+			MULH128_q4(x[0],y[0],hi[0], x[1],y[1],hi[1], x[2],y[2],hi[2], x[3],y[3],hi[3]);	CHK_IMUL128(4,x,y,hi,ph,"MULH128_q4");
+			MULH128_q8(x[0],y[0],hi[0], x[1],y[1],hi[1], x[2],y[2],hi[2], x[3],y[3],hi[3], x[4],y[4],hi[4], x[5],y[5],hi[5], x[6],y[6],hi[6], x[7],y[7],hi[7]);	CHK_IMUL128(8,x,y,hi,ph,"MULH128_q8");
+			for(j = 0; j < 8; j++) { MULH128x96(x[j],y96[j],hi[j]); }	CHK_IMUL128(8,x,y96,hi,p96h,"MULH128x96");
+			MULH128x96_q4(x[0],y96[0],hi[0], x[1],y96[1],hi[1], x[2],y96[2],hi[2], x[3],y96[3],hi[3]);	CHK_IMUL128(4,x,y96,hi,p96h,"MULH128x96_q4");
+			MULH128x96_q8(x[0],y96[0],hi[0], x[1],y96[1],hi[1], x[2],y96[2],hi[2], x[3],y96[3],hi[3], x[4],y96[4],hi[4], x[5],y96[5],hi[5], x[6],y96[6],hi[6], x[7],y96[7],hi[7]);	CHK_IMUL128(8,x,y96,hi,p96h,"MULH128x96_q8");
+			for(j = 0; j < 8; j++) { SQR_LOHI128(x[j],lo[j],hi[j]); }	CHK_IMUL128(8,x,x,lo,sl,"SQR_LOHI128.lo");	CHK_IMUL128(8,x,x,hi,sh,"SQR_LOHI128.hi");
+			SQR_LOHI128_q4(x[0],lo[0],hi[0], x[1],lo[1],hi[1], x[2],lo[2],hi[2], x[3],lo[3],hi[3]);	CHK_IMUL128(4,x,x,lo,sl,"SQR_LOHI128_q4.lo");	CHK_IMUL128(4,x,x,hi,sh,"SQR_LOHI128_q4.hi");
+			SQR_LOHI128_q8(x[0],lo[0],hi[0], x[1],lo[1],hi[1], x[2],lo[2],hi[2], x[3],lo[3],hi[3], x[4],lo[4],hi[4], x[5],lo[5],hi[5], x[6],lo[6],hi[6], x[7],lo[7],hi[7]);	CHK_IMUL128(8,x,x,lo,sl,"SQR_LOHI128_q8.lo");	CHK_IMUL128(8,x,x,hi,sh,"SQR_LOHI128_q8.hi");
+			for(j = 0; j < 8; j++) { SQR_LOHI127(x127[j],lo[j],hi[j]); }	CHK_IMUL128(8,x127,x127,lo,s7l,"SQR_LOHI127.lo");	CHK_IMUL128(8,x127,x127,hi,s7h,"SQR_LOHI127.hi");
+			SQR_LOHI127_q4(x127[0],lo[0],hi[0], x127[1],lo[1],hi[1], x127[2],lo[2],hi[2], x127[3],lo[3],hi[3]);	CHK_IMUL128(4,x127,x127,lo,s7l,"SQR_LOHI127_q4.lo");	CHK_IMUL128(4,x127,x127,hi,s7h,"SQR_LOHI127_q4.hi");
+			SQR_LOHI127_q8(x127[0],lo[0],hi[0], x127[1],lo[1],hi[1], x127[2],lo[2],hi[2], x127[3],lo[3],hi[3], x127[4],lo[4],hi[4], x127[5],lo[5],hi[5], x127[6],lo[6],hi[6], x127[7],lo[7],hi[7]);	CHK_IMUL128(8,x127,x127,lo,s7l,"SQR_LOHI127_q8.lo");	CHK_IMUL128(8,x127,x127,hi,s7h,"SQR_LOHI127_q8.hi");
+		}
+	#undef CHK_IMUL128
+	}
 #endif
 
 	/***********************************************/
@@ -526,6 +563,52 @@ int test_fac()
 	printf	("Base-3 PRP test of M4423 passed: Time =%s\n",get_time_str(tdiff));
 	free((void*)p);	free((void*)q);	p = q = 0x0;
 
+// Base-3 PRP test of a 1-limb modulus passed zero-padded to 2 limbs, as factor.c does for a factor < 2^64
+// when -bmax > 64. The prime is the k = 480 factor of M(1099511631697); 7 times it must test composite:
+	{
+		uint64 qpad[2] = {1055531166429121ull, 0ull};
+		ASSERT(mi64_pprimeF(qpad, 3, 2) == 1, "Base-3 PRP test of zero-padded 1-limb prime failed!");
+		qpad[0] *= 7;
+		ASSERT(mi64_pprimeF(qpad, 3, 2) == 0, "Base-3 PRP test of zero-padded 1-limb composite failed!");
+	}
+
+// Direct test of mi64_scalar_modpow_lr with a 1-limb modulus near 2^64, so that a*q needs 2 limbs and the powering
+// has to work in a local 2-limb array rather than in the 1-limb output c[]. c[] is followed by a guard limb, which
+// must be left alone, and the result is checked against a 128-bit square-and-multiply reference:
+#ifdef __SIZEOF_INT128__
+	{
+		const uint64 mods[3] = {0xFFFFFFFFFFFFFFC5ull,	// 2^64-59, the largest prime < 2^64
+								0xFFFFFFFFFFFFFFFFull,	// 2^64-1 (composite)
+								0x8000000000000001ull};	// 2^63+1 (composite); 2*q is just over 2^64
+		const uint64 bases[3] = {2ull, 3ull, 7ull};
+		const uint64 guard = 0xA5A5A5A5A5A5A5A5ull;
+		uint32 im, ia, ie;
+		for(im = 0; im < 3; im++) {
+			const uint64 qm = mods[im];
+			const uint64 exps[6] = {1ull, 2ull, 3ull, 0xDEADBEEFCAFEF00Dull, qm-1, 0xFFFFFFFFFFFFFFFFull};
+			for(ia = 0; ia < 3; ia++) {
+				for(ie = 0; ie < 6; ie++) {
+					uint64 cvec[2] = {0ull, guard}, ref;
+					unsigned __int128 r = 1, bs = bases[ia] % qm;
+					int bit;
+					for(bit = 63; bit >= 0; bit--) {
+						r = (r*r) % qm;
+						if((exps[ie] >> bit) & 1) r = (r*bs) % qm;
+					}
+					ref = (uint64)r;
+					mi64_scalar_modpow_lr(bases[ia], exps+ie, &qm, 1, cvec);
+					if(cvec[0] != ref || cvec[1] != guard)
+						fprintf(stderr,"mi64_scalar_modpow_lr 1-limb test: %" PRIu64 "^%" PRIu64 " (mod %" PRIu64 ") gave %" PRIX64 ", guard limb %" PRIX64 "; expected %" PRIX64 ", guard %" PRIX64 "\n",
+							bases[ia], exps[ie], qm, cvec[0], cvec[1], ref, guard);
+					ASSERT(cvec[0] == ref, "mi64_scalar_modpow_lr: wrong result for a 1-limb modulus near 2^64!");
+					ASSERT(cvec[1] == guard, "mi64_scalar_modpow_lr: wrote past the 1-limb output array!");
+				}
+			}
+		}
+		printf("mi64_scalar_modpow_lr test with 1-limb moduli near 2^64 passed.\n");
+	}
+#endif
+
 // Base-3 PRP test of the Mersenne cofactor M7331/458072843161:
 #if 0
 	j = convert_base10_char_uint64("7331");
@@ -653,6 +736,36 @@ ASSERT(0 == mi64_div_by_scalar64(p, 458072843161ull, i, p), "M7331/458072843161 
 	for(ntest160   = 0; fac160  [ntest160  ].p          != 0; ++ntest160  ){}
 	for(ntest192   = 0; fac192  [ntest192  ].p          != 0; ++ntest192  ){}
 	for(ntest256   = 0; STRNEQ(fac256[ntest256].p, "")		; ++ntest256  ){}
+
+	// Test the 4-modulus version of the positive-power 64-bit modpow against the scalar one, using exponents which have
+	// set bits at and above bit 32 *inside* the range of bits the modpow loop walks (the leading 6 bits are consumed
+	// before the loop, so for an nbits-bit exponent that range is bits [0, nbits-7]), since the bit test for those
+	// bits used to read 0. Each exponent is run with a set of small moduli and a set of large ones:
+	{
+		const uint64 exps[8] = {1000003ull,					// 20 bits: control, no bits >= 32
+								(1ull << 40) + (1ull << 33) + 3ull,	// 41 bits: only bit 33 in the loop range [0,34]
+								1125899906842623ull,			// 2^50-1
+								1127033778208773ull,
+								750599937895083ull,
+								0xDEADBEEFCAFEF00Dull,
+								0xFFFFFFFFFFFFFFC5ull,
+								(1ull << 63) + (1ull << 57) + 1ull};	// 64 bits: no set bits in the loop range above bit 31
+		const uint64 mods[2][4] = {{2000007ull, 2000067ull, 2000075ull, 2000079ull},
+								   {0x1000000000000001ull, 0x7FFFFFFFFFFFFFE1ull, 0xBADC0FFEE0DDF00Dull, 0xFFFFFFFFFFFFFFC5ull}};
+		uint32 ie, im, il;
+		for(ie = 0; ie < 8; ie++) {
+			for(im = 0; im < 2; im++) {
+				uint64 r[4] = {mods[im][0], mods[im][1], mods[im][2], mods[im][3]};
+				twopmmodq64_q4(exps[ie], r,r+1,r+2,r+3, 0x0,0x0,0x0,0x0);
+				for(il = 0; il < 4; il++) {
+					res64 = twopmmodq64(exps[ie], mods[im][il]);
+					if(r[il] != res64)
+						fprintf(stderr,"ERROR: twopmmodq64_q4(p = %" PRIu64 ", lane %u, q = %" PRIu64 ") returns %" PRIu64 ", expected %" PRIu64 "\n",exps[ie],il,mods[im][il],r[il],res64);
+					ASSERT(r[il] == res64, "twopmmodq64_q4 disagrees with twopmmodq64!");
+				}
+			}
+		}
+	}
 
 	// Sep 2015: Test 64-bit Fermat factors using the 64-bit modpow routines:
 #ifdef FACTOR_STANDALONE
@@ -1381,12 +1494,8 @@ ASSERT(0 == mi64_div_by_scalar64(p, 458072843161ull, i, p), "M7331/458072843161 
 			pinv128.d0 = pinv128.d0*((uint64)2 - hi64);
 		}
 		/* pinv128 has 128 bits, but only the upper 64 get modified here. */
-	#ifdef MUL_LOHI64_SUBROUTINE
-		pinv128.d1 = -pinv128.d0*__MULH64(p64, pinv128.d0);
-	#else
 		MULH64(p64, pinv128.d0, hi64);
 		pinv128.d1 = -pinv128.d0*hi64;
-	#endif
 		/* k is simply the bottom 128 bits of ((q-1)/2)*pinv128: */
 		x128.d0	= ((q128.d0-1) >> 1) + (q128.d1 << 63);	x128.d1	= (q128.d1 >> 1);	/* (q-1)/2. */
 		MULL128(x128, pinv128, x128);
@@ -1677,12 +1786,8 @@ if((q128.d1 >> 14) == 0) {
 			pinv128.d0 = pinv128.d0*((uint64)2 - hi64);
 		}
 		/* pinv128 has 128 bits, but only the upper 64 get modified here. */
-		#ifdef MUL_LOHI64_SUBROUTINE
-			pinv128.d1 = -pinv128.d0*__MULH64(p64, pinv128.d0);
-		#else
 			MULH64(p64, pinv128.d0, hi64);
 			pinv128.d1 = -pinv128.d0*hi64;
-		#endif
 		/* k is simply the bottom 128 bits of ((q-1)/2)*pinv128: */
 		x128.d0 = ((q128.d0-1) >> 1) + (q128.d1 << 63); x128.d1 = (q128.d1 >> 1);       /* (q-1)/2. */
 		MULL128(x128, pinv128, x128);
@@ -1884,11 +1989,7 @@ if((q128.d1 >> 14) == 0) {
 			continue;
 
 		p64 = (uint64)fac63[i].p * (uint64)fac64[i2].p;
-	#ifdef MUL_LOHI64_SUBROUTINE
-		MUL_LOHI64(fac63[i].q, fac64[i2].q,&q128.d0,&q128.d1);
-	#else
 		MUL_LOHI64(fac63[i].q, fac64[i2].q, q128.d0, q128.d1);
-	#endif
 
 		/* Skip the q%(2*p) == 1 and (p%60,q%60) checks, as they don't apply
 		to composite factors which are a product of prime factors of
@@ -1937,11 +2038,7 @@ if((q128.d1 >> 14) == 0) {
 			continue;
 
 		p64 = (uint64)fac64[i].p * (uint64)fac64[i2].p;
-	#ifdef MUL_LOHI64_SUBROUTINE
-		MUL_LOHI64(fac64[i].q, fac64[i2].q,&q128.d0,&q128.d1);
-	#else
 		MUL_LOHI64(fac64[i].q, fac64[i2].q, q128.d0, q128.d1);
-	#endif
 
 		/* Skip the q%(2*p) == 1 and (p%60,q%60) checks, as they don't apply
 		to composite factors which are a product of prime factors of
@@ -1991,11 +2088,7 @@ if((q128.d1 >> 14) == 0) {
 
 		p64 = (uint64)fac63[i].p * (uint64)fac65[i2].p;
 		x128.d0 = fac65[i2].q;	x128.d1 = 1;	/* Store full q65 in a 128-bit temp for printing purposes */
-	#ifdef MUL_LOHI64_SUBROUTINE
-		MUL_LOHI64(fac63[i].q, fac65[i2].q,&q128.d0,&q128.d1);
-	#else
 		MUL_LOHI64(fac63[i].q, fac65[i2].q, q128.d0, q128.d1);
-	#endif
 		/* fac65.q's assumed to have (hidden) 65th bit = 1, so need
 		to add 2^64*fac63.q to the output of MUL_LOHI64 here: */
 		q128.d1 += fac63[i].q;
@@ -2076,6 +2169,76 @@ if((q128.d1 >> 14) == 0) {
 
 #if(defined(P3WORD) || defined(P4WORD))
 
+	/* Test <= 96-bit factors using the 192-bit modmul routines.
+	This is NOT redundant with the 96- and 128-bit testing above, and it is the only coverage the
+	192-bit q-pipelined routines get below 2^90. A P3WORD build of factor.c feeds *every* candidate
+	to twopmodq192_q4 (the P3WORD branch of factor.c's TRYQ == 4 dispatch), including sub-2^64 ones -
+	the runtime bit-length narrowing which would hand those off to a narrower modpow is commented out
+	(see the P3WORD branch of the TRYQ == 8 dispatch) - so
+	twopmodq192_q4 has to be correct for small q, not just for q near 2^128.
+	Before this loop existed the only twopmodq192_q4 coverage in test_fac() was the fac128x2 loop
+	below (q = 90...127 bits); the fac160/fac192 loops further down cannot supply any, since all of
+	their entries have k >= 2^64 and those routines take a 64-bit k. The carry-layer approximation
+	that MULH192_FAST used to apply on every non-x86_64-GCC platform lost 1458 of 1742 known
+	Mersenne factors that way, and passed the self-test unnoticed. fac96[] spans q = 60...96 bits,
+	with 158 entries at 65-66 bits, which is exactly where such small-q breakage shows up first;
+	build with -DPIPELINE_MUL192=1 to route these through the q-pipelined MUL macros. */
+#ifdef FACTOR_STANDALONE
+	printf("Testing 96-bit factors using the 192-bit modmul routines...\n");
+#endif
+	for(i = 0; fac96[i].p != 0; i++)
+	{
+		p64 = fac96[i].p;
+		p192.d0 = p64;	p192.d1 = p192.d2 = 0;		ADD192(p192, p192, two_p192);
+		q192.d2 = 0;	q192.d1 = (uint64)fac96[i].d1;	q192.d0 = fac96[i].d0;
+
+		// Compute k = (q-1)/2p, while verifying that q%2p = 1:
+		mi64_div(q192.w, two_p192.w, 3,3, x192.w, res192.w);	// x192 contains k
+		if(!CMPEQ192(res192, ONE192))
+		{
+			fprintf(stderr,"ERROR : (p, q) = ( %s, %s ) : q mod (2p) = %s != 1!\n",
+					&cbuf0[convert_uint192_base10_char(cbuf0, p192)],
+					&cbuf1[convert_uint192_base10_char(cbuf1, q192)],
+					&cbuf2[convert_uint192_base10_char(cbuf2, res192)]);
+			ASSERT(0,"0");
+		}
+		res192 = twopmodq192(p192, q192);
+		if(!CMPEQ192(res192, ONE192))
+		{
+			fprintf(stderr,"ERROR: twopmodq192( %s, %s ) returns non-unity result %s\n",
+					&cbuf0[convert_uint192_base10_char(cbuf0, p192)],
+					&cbuf1[convert_uint192_base10_char(cbuf1, q192)],
+					&cbuf2[convert_uint192_base10_char(cbuf2, res192)]);
+			ASSERT(0,"0");
+		}
+
+		/* 30 of the fac96 entries (q = 89...96 bits, p < 2^25) have k >= 2^64. The scalar
+		twopmodq192 above takes the full 192-bit p and q, so it checks those too, but the
+		q-pipelined routines take a 64-bit k, so those entries are not expressible as inputs to them: */
+		if(x192.d2 != 0 || x192.d1 != 0)
+			continue;
+
+	#if(TRYQ == 4)
+		res64 = twopmodq192_q4(p192.w,x192.d0,x192.d0,x192.d0,x192.d0);
+		if(res64 != 15)
+		{
+			fprintf(stderr,"ERROR: twopmodq192_q4( %s, %s x 4 ) failed to find factor, res = %#1X.\n",
+					&cbuf0[convert_uint192_base10_char(cbuf0, p192)],
+					&cbuf1[convert_uint192_base10_char(cbuf1, q192)], (uint32)res64);
+			ASSERT(0,"0");
+		}
+	#elif(TRYQ == 8)
+		res64 = twopmodq192_q8((uint64*)&p192,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0);
+		if(res64 != 255)
+		{
+			fprintf(stderr,"ERROR: twopmodq192_q8( %s, %s x 8 ) failed to find factor, res = %#2X.\n",
+					&cbuf0[convert_uint192_base10_char(cbuf0, p192)],
+					&cbuf1[convert_uint192_base10_char(cbuf1, q192)], (uint32)res64);
+			ASSERT(0,"0");
+		}
+	#endif
+	}
+
 	/* Test 128-bit factors using the 160 and 192-bit modmul routines */
 #ifdef FACTOR_STANDALONE
 	printf("Testing 128x2-bit factors using 160 and 192-bit modmul routines...\n");
@@ -2139,12 +2302,76 @@ if((q128.d1 >> 14) == 0) {
 			ASSERT(0,"0");
 		}
 */
-		res64 = twopmodq192_q8(p192,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0);
+		res64 = twopmodq192_q8((uint64*)&p192,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0);
 		if(res64 != 255)
 		{
 			fprintf(stderr,"ERROR: twopmodq192_q8( %s, %s x 8 ) failed to find factor, res = %#2X.\n",
 					&cbuf0[convert_uint192_base10_char(cbuf0, p192)],
 					&cbuf1[convert_uint192_base10_char(cbuf1, q192)], (uint32)res64);
+			ASSERT(0,"0");
+		}
+	#endif
+	}
+
+	/* Test factors > 128 bits using the 192-bit modmul routines.
+
+	This is the only coverage twopmodq192_q4/_q8 get above 2^128, which is the size range the
+	192-bit modpow exists for. The fac128x2 loop just above tops out at q = 127 bits; the fac160
+	and fac192 loops just below contribute nothing, because those routines take a 64-bit k and
+	every fac160/fac192 entry has k >= 2^64. Closing the gap needs constructed vectors - see the
+	fac192p[] comment in fac_test_dat192.h for why no catalogued factor can supply one, and for
+	why the expected result is a per-lane mask rather than the usual all-ones.
+
+	The regimes this reaches and the fac128x2 loop does not: q with a nonzero top word throughout
+	the modmul, exponents p that are themselves multiword (both the pshift.d1 and the pshift.d2
+	arms of the leading-bit extraction above are otherwise never taken - fac128x2's p is 128-bit
+	and everything else here is 64-bit), and q within a few bits of the 2^192 ceiling. */
+#ifdef FACTOR_STANDALONE
+	printf("Testing >128-bit factors using the 192-bit modmul routines...\n");
+#endif
+	for(i = 0; fac192p[i].res != 0; i++)
+	{
+		p192.d2 = fac192p[i].p2;	p192.d1 = fac192p[i].p1;	p192.d0 = fac192p[i].p0;
+		ADD192(p192, p192, two_p192);
+
+		/* Cross-check each lane that is supposed to be a genuine factor against the scalar
+		192-bit modpow, which takes q directly rather than deriving it from k: */
+		for(j = 0; j < 4; j++)
+		{
+			if(((fac192p[i].res >> j) & 1) == 0)	continue;
+			ASSERT(!mi64_mul_scalar(two_p192.w, fac192p[i].k[j], q192.w, 3), "q = 2.k.p+1 must be < 2^192!");
+			q192.d0 += 1;	/* 2.k.p is even, so this cannot carry */
+			res192 = twopmodq192(p192, q192);
+			if(!CMPEQ192(res192, ONE192))
+			{
+				fprintf(stderr,"ERROR: twopmodq192( %s, %s ) returns non-unity result %s\n",
+						&cbuf0[convert_uint192_base10_char(cbuf0, p192)],
+						&cbuf1[convert_uint192_base10_char(cbuf1, q192)],
+						&cbuf2[convert_uint192_base10_char(cbuf2, res192)]);
+				ASSERT(0,"0");
+			}
+		}
+
+	#if(TRYQ == 4)
+		res64 = twopmodq192_q4(p192.w, fac192p[i].k[0],fac192p[i].k[1],fac192p[i].k[2],fac192p[i].k[3]);
+		if(res64 != (uint64)fac192p[i].res)
+		{
+			fprintf(stderr,"ERROR: twopmodq192_q4( %s, k = %" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 " ) returns %#1X, expected %#1X.\n",
+					&cbuf0[convert_uint192_base10_char(cbuf0, p192)],
+					fac192p[i].k[0],fac192p[i].k[1],fac192p[i].k[2],fac192p[i].k[3],
+					(uint32)res64, fac192p[i].res);
+			ASSERT(0,"0");
+		}
+	#elif(TRYQ == 8)
+		/* Feed the same four k twice, so the expected mask is simply doubled up: */
+		res64 = twopmodq192_q8((uint64*)&p192, fac192p[i].k[0],fac192p[i].k[1],fac192p[i].k[2],fac192p[i].k[3]
+											 , fac192p[i].k[0],fac192p[i].k[1],fac192p[i].k[2],fac192p[i].k[3]);
+		if(res64 != (uint64)(fac192p[i].res + (fac192p[i].res << 4)))
+		{
+			fprintf(stderr,"ERROR: twopmodq192_q8( %s, k = %" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 " x2 ) returns %#2X, expected %#2X.\n",
+					&cbuf0[convert_uint192_base10_char(cbuf0, p192)],
+					fac192p[i].k[0],fac192p[i].k[1],fac192p[i].k[2],fac192p[i].k[3],
+					(uint32)res64, fac192p[i].res + (fac192p[i].res << 4));
 			ASSERT(0,"0");
 		}
 	#endif
@@ -2239,7 +2466,7 @@ if((q128.d1 >> 14) == 0) {
 				ASSERT(0,"0");
 			}
 		*/
-			res64 = twopmodq192_q8(p192,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0);
+			res64 = twopmodq192_q8((uint64*)&p192,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0);
 			if(res64 != 255)
 			{
 				fprintf(stderr,"ERROR: twopmodq192_q8( %s, %s x 8 ) failed to find factor, res = %#2X.\n",
@@ -2355,7 +2582,7 @@ if((q128.d1 >> 14) == 0) {
 	#elif(TRYQ == 8)
 		if(x192.d2 == 0 && x192.d1 == 0)	// k must be 64-bit for these
 		{
-			res64 = twopmodq192_q8(p192,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0);
+			res64 = twopmodq192_q8((uint64*)&p192,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0);
 			if(res64 != 255)
 			{
 				fprintf(stderr,"ERROR: twopmodq192_q8( %s, %s x 8 ) failed to find factor, res = %#2X.\n",
@@ -2391,11 +2618,7 @@ if((q128.d1 >> 14) == 0) {
 
 		p64 = (uint64)fac63[i].p * (uint64)fac65[i2].p;
 		x128.d0 = fac65[i2].q;	x128.d1 = 1;	/* Store full q65 in a 128-bit temp for printing purposes */
-	#ifdef MUL_LOHI64_SUBROUTINE
-		MUL_LOHI64(fac63[i].q, fac65[i2].q,&q128.d0,&q128.d1);
-	#else
 		MUL_LOHI64(fac63[i].q, fac65[i2].q, q128.d0, q128.d1);
-	#endif
 		/* fac65.q's assumed to have (hidden) 65th bit = 1, so need
 		to add 2^64*fac63.q to the output of MUL_LOHI64 here: */
 		q128.d1 += fac63[i].q;
@@ -2423,21 +2646,12 @@ if((q128.d1 >> 14) == 0) {
 			/* Since the product of three test exponents will generally
 			overflow 64-bits, store that in the lower 2 words of the p192 variable:
 			*/
-		#ifdef MUL_LOHI64_SUBROUTINE
-			/* Multiply to get 3-exponent product: */
-			MUL_LOHI64(p64, fac64[i3].p,&p192.d0,&p192.d1);	p192.d2 = 0;
-			/* Low  128 bits of the 192-bit 3-factor product: */
-			MUL_LOHI64(q128.d0,fac64[i3].q,&q192.d0,&q192.d1);
-			/* High 128 bits of the 192-bit 3-factor product: */
-			MUL_LOHI64(q128.d1,fac64[i3].q,  &tmp64,&q192.d2);	q192.d1 += tmp64;	q192.d2 += (q192.d1 < tmp64);
-		#else
 			/* Multiply to get 3-exponent product: */
 			MUL_LOHI64(p64, fac64[i3].p, p192.d0, p192.d1);	p192.d2 = 0;
 			/* Low  128 bits of the 192-bit 3-factor product: */
 			MUL_LOHI64(q128.d0,fac64[i3].q, q192.d0, q192.d1);
 			/* High 128 bits of the 192-bit 3-factor product: */
 			MUL_LOHI64(q128.d1,fac64[i3].q,   tmp64, q192.d2);	q192.d1 += tmp64;	q192.d2 += (q192.d1 < tmp64);
-		#endif
 
 			/* Skip the q%(2*p) == 1 and (p%60,q%60) checks, as they don't apply
 			to composite factors which are a product of prime factors of
@@ -2578,11 +2792,7 @@ if((q128.d1 >> 14) == 0) {
 
 		p63 = (uint64)fac63[i].p * (uint64)fac65[i2].p;
 		x128.d0 = fac65[i2].q;	x128.d1 = 1;	/* Store full q65 in a 128-bit temp for printing purposes */
-	#ifdef MUL_LOHI64_SUBROUTINE
-		MUL_LOHI64(fac63[i].q, fac65[i2].q,&q128.d0,&q128.d1);
-	#else
 		MUL_LOHI64(fac63[i].q, fac65[i2].q, q128.d0, q128.d1);
-	#endif
 		/* fac65.q's assumed to have (hidden) 65th bit = 1, so need
 		to add 2^64*fac63.q to the output of MUL_LOHI64 here: */
 		q128.d1 += fac63[i].q;

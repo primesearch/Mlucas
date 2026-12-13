@@ -101,11 +101,7 @@ The key 3-operation sequence here is as follows:
 if(k == 7946076362870052)printf("In twopmodq78_3WORD_DOUBLE with i = %u, p = %u, k = %" PRIu64 "\n",i,p,k);
 */
 		q.d0 = p+p;
-	#ifdef MUL_LOHI64_SUBROUTINE
-		MUL_LOHI64(q.d0, k,&q.d0,&q.d1);	// Common HLL C-code IMUL macro shared by both device and host-code compile passes
-	#else
 		MUL_LOHI64(q.d0, k, q.d0, q.d1);	// Common HLL C-code IMUL macro shared by both device and host-code compile passes
-	#endif
 		q.d0 += 1;	/* Since 2*p*k even, no need to check for overflow here */
 
 		/* Convert q to floating form: */
@@ -328,18 +324,10 @@ z0 = 6272576; z12 = 898312175313603; z=z0+a*z12	<*** z0 is +1 too large ***
 		int fidx,gidx,hidx,iidx;
 
 		q0.d0 = q1.d0 = q2.d0 = q3.d0 = p+p;
-	#ifdef MUL_LOHI64_SUBROUTINE
-		// MUL_LOHI64 expects a 64-bit high-part pointer, in 32bit builds this buggers us if we try dumping hi-part directly into 32-bit q.d1
-		MUL_LOHI64(q0.d0, k0,&q0.d0,&tmp0);	q0.d1 = tmp0;
-		MUL_LOHI64(q1.d0, k1,&q1.d0,&tmp0);	q1.d1 = tmp0;
-		MUL_LOHI64(q2.d0, k2,&q2.d0,&tmp0);	q2.d1 = tmp0;
-		MUL_LOHI64(q3.d0, k3,&q3.d0,&tmp0);	q3.d1 = tmp0;
-	#else
 		MUL_LOHI64(q0.d0, k0, q0.d0, q0.d1);
 		MUL_LOHI64(q1.d0, k1, q1.d0, q1.d1);
 		MUL_LOHI64(q2.d0, k2, q2.d0, q2.d1);
 		MUL_LOHI64(q3.d0, k3, q3.d0, q3.d1);
-	#endif
 		q0.d0 += 1;	/* Since 2*p*k even, no need to check for overflow here */
 		q1.d0 += 1;
 		q2.d0 += 1;
@@ -402,12 +390,6 @@ z0 = 6272576; z12 = 898312175313603; z=z0+a*z12	<*** z0 is +1 too large ***
 		qinv2.d0 = qinv2.d0*((uint64)2 - tmp2);
 		qinv3.d0 = qinv3.d0*((uint64)2 - tmp3);
 		// 64->128-bit inverse, then truncate to the needed 78-bit:
-	#ifdef MUL_LOHI64_SUBROUTINE
-		qinv0.d1 = -qinv0.d0*(q0.d1*qinv0.d0 + __MULH64(q0.d0, qinv0.d0));
-		qinv1.d1 = -qinv1.d0*(q1.d1*qinv1.d0 + __MULH64(q1.d0, qinv1.d0));
-		qinv2.d1 = -qinv2.d0*(q2.d1*qinv2.d0 + __MULH64(q2.d0, qinv2.d0));
-		qinv3.d1 = -qinv3.d0*(q3.d1*qinv3.d0 + __MULH64(q3.d0, qinv3.d0));
-	#else
 		MULH64(q0.d0, qinv0.d0, tmp0);
 		MULH64(q1.d0, qinv1.d0, tmp1);
 		MULH64(q2.d0, qinv2.d0, tmp2);
@@ -417,7 +399,6 @@ z0 = 6272576; z12 = 898312175313603; z=z0+a*z12	<*** z0 is +1 too large ***
 		qinv1.d1 = -qinv1.d0*(q1.d1*qinv1.d0 + tmp1);
 		qinv2.d1 = -qinv2.d0*(q2.d1*qinv2.d0 + tmp2);
 		qinv3.d1 = -qinv3.d0*(q3.d1*qinv3.d0 + tmp3);
-	#endif
 		/* 64 bits: */
 		qinv0.d1 &= 0x0000000000003fff;	/* Only want the lower 14 bits here */
 		qinv1.d1 &= 0x0000000000003fff;
@@ -761,12 +742,7 @@ uint64 twopmodq78_3WORD_DOUBLE(uint64 p, uint64 k)
 #endif
 	ASSERT((p >> 63) == 0, "twopmodq78_q2 : p must be < 2^63!");
 	q.d0 = p+p;
-#ifdef MUL_LOHI64_SUBROUTINE
-	// MUL_LOHI64 expects a 64-bit high-part pointer, in 32bit builds this buggers us if we try dumping hi-part directly into 32-bit q.d1
-	MUL_LOHI64(q.d0, k,&q.d0,&hi64);	q.d1 = hi64;
-#else
 	MUL_LOHI64(q.d0, k, q.d0, q.d1);
-#endif
 	q.d0 += 1;	/* Since 2*p*k even, no need to check for overflow here */
 	ASSERT((q.d1 >> 14) == 0, "twopmodq78 : (q.d1 >> 14) != 0");
 
@@ -855,12 +831,8 @@ uint64 twopmodq78_3WORD_DOUBLE(uint64 p, uint64 k)
 	but since the main action is in the j-loop below, don't bother with further speedups here.
 	*/
 	/* qinv has 128 bits, but only the upper 64 get modified here. */
-#ifdef MUL_LOHI64_SUBROUTINE
-	qinv.d1 = -qinv.d0*(q.d1*qinv.d0 + __MULH64(q.d0, qinv.d0));
-#else
 	MULH64(q.d0, qinv.d0, hi64);
 	qinv.d1 = -qinv.d0*(q.d1*qinv.d0 + hi64);
-#endif
 	qinv.d1 &= 0x0000000000003fff;	/* Only want the lower 14 bits here */
 
 //	printf("twopmodq78_3WORD_DOUBLE with p = %u, pshift = %u, k = %" PRIu64 ", zshift = %u, start_index = %u\n", (uint32)p,(uint32)pshift,k,zshift,start_index);
@@ -970,18 +942,10 @@ if(~pshift != p+78) {
 	qmul /= qdiv;
 	qmul = DNINT(qmul);
 	// Use 96-bit variable to store q*qmul in preparation for exact-arithmetic subtract:
-#ifdef MUL_LOHI64_SUBROUTINE
-	MUL_LOHI64( x.d0, (uint64)kmul,&x.d0,&hi64);
-#else
 	MUL_LOHI64( x.d0, (uint64)kmul, x.d0, hi64);
-#endif
 	x.d1 = hi64 + kmul*x.d1;
 	lo = q;
-#ifdef MUL_LOHI64_SUBROUTINE
-	MUL_LOHI64(lo.d0, (uint64)qmul,&lo.d0,&hi64);
-#else
 	MUL_LOHI64(lo.d0, (uint64)qmul, lo.d0, hi64);
-#endif
 	lo.d1 = hi64 + qmul*lo.d1;
 	lo.d0 -= FERMAT;
 	SUB96(x,lo,x);
@@ -1281,14 +1245,8 @@ if(~pshift != p+78) {
 
 		ASSERT((p >> 63) == 0, "twopmodq78_q2 : p must be < 2^63!");
 		q0.d0 = q1.d0 = p+p;
-	#ifdef MUL_LOHI64_SUBROUTINE
-		// MUL_LOHI64 expects a 64-bit high-part pointer, in 32bit builds this buggers us if we try dumping hi-part directly into 32-bit q.d1
-		MUL_LOHI64(q0.d0, k0,&q0.d0,&tmp0);	q0.d1 = tmp0;
-		MUL_LOHI64(q1.d0, k1,&q1.d0,&tmp0);	q1.d1 = tmp0;
-	#else
 		MUL_LOHI64(q0.d0, k0, q0.d0, q0.d1);
 		MUL_LOHI64(q1.d0, k1, q1.d0, q1.d1);
-	#endif
 		q0.d0 += 1;	/* Since 2*p*k even, no need to check for overflow here */
 		q1.d0 += 1;
 		ASSERT((q0.d1 >> 14) == 0, "twopmodq78_q2 : (q0.d1 >> 14) != 0");
@@ -1386,16 +1344,11 @@ if(~pshift != p+78) {
 
 		/* Now that have bottom 64 bits of qinv, do one more Newton iteration using full 96-bit operands.
 		qinv has 128 bits, but only the upper 64 get modified here. */
-	#ifdef MUL_LOHI64_SUBROUTINE
-		qinv0.d1 = -qinv0.d0*(q0.d1*qinv0.d0 + __MULH64(q0.d0, qinv0.d0));
-		qinv1.d1 = -qinv1.d0*(q1.d1*qinv1.d0 + __MULH64(q1.d0, qinv1.d0));
-	#else
 		MULH64(q0.d0, qinv0.d0, tmp0);
 		MULH64(q1.d0, qinv1.d0, tmp1);
 
 		qinv0.d1 = -qinv0.d0*(q0.d1*qinv0.d0 + tmp0);
 		qinv1.d1 = -qinv1.d0*(q1.d1*qinv1.d0 + tmp1);
-	#endif
 		qinv0.d1 &= 0x0000000000003fff;	/* Only want the lower 14 bits here */
 		qinv1.d1 &= 0x0000000000003fff;
 
@@ -1949,6 +1902,15 @@ if(~pshift != p+78) {
 		static double *sc_arr = 0x0;
 		static THREAD_LOCAL double *sc_ptr;
 		double dtmp;
+	  #if OS_BITS == 64 && !defined(USE_ARM_V8_SIMD)
+		/* x = fx0,1,2 (f,g columns) and hx0,1,2 (h,i columns), carried from one asm statement to the next in xmm0,2,4
+		and xmm8,10,12. Declaring them as asm operands bound to those registers, rather than just leaving them there,
+		tells the compiler they are live between the statements: the code in between - the loop control, and in a
+		-fsanitize=thread build calls to the TSan runtime - may otherwise reuse those registers and corrupt x. */
+		typedef double x78_pair __attribute__((vector_size(16)));
+		register x78_pair xfg0 __asm__("xmm0"), xfg1 __asm__("xmm2"), xfg2 __asm__("xmm4"),
+		                  xhi0 __asm__("xmm8"), xhi1 __asm__("xmm10"), xhi2 __asm__("xmm12");
+	  #endif
 	  #ifdef MULTITHREAD
 		vec_dbl *tmp;
 		static double *__r0;	// Base address for discrete per-thread local stores ...
@@ -2131,18 +2093,10 @@ if(~pshift != p+78) {
 
 		ASSERT((p >> 63) == 0, "twopmodq78_q4 : p must be < 2^63!");
 		q0.d0 = q1.d0 = q2.d0 = q3.d0 = p+p;
-	#ifdef MUL_LOHI64_SUBROUTINE
-		// MUL_LOHI64 expects a 64-bit high-part pointer, in 32bit builds this buggers us if we try dumping hi-part directly into 32-bit q.d1
-		MUL_LOHI64(q0.d0, k0,&q0.d0,&tmp0);	q0.d1 = tmp0;
-		MUL_LOHI64(q1.d0, k1,&q1.d0,&tmp0);	q1.d1 = tmp0;
-		MUL_LOHI64(q2.d0, k2,&q2.d0,&tmp0);	q2.d1 = tmp0;
-		MUL_LOHI64(q3.d0, k3,&q3.d0,&tmp0);	q3.d1 = tmp0;
-	#else
 		MUL_LOHI64(q0.d0, k0, q0.d0, q0.d1);
 		MUL_LOHI64(q1.d0, k1, q1.d0, q1.d1);
 		MUL_LOHI64(q2.d0, k2, q2.d0, q2.d1);
 		MUL_LOHI64(q3.d0, k3, q3.d0, q3.d1);
-	#endif
 		q0.d0 += 1;	/* Since 2*p*k even, no need to check for overflow here */
 		q1.d0 += 1;
 		q2.d0 += 1;
@@ -2275,12 +2229,6 @@ if(~pshift != p+78) {
 		qinv2.d0 = qinv2.d0*((uint64)2 - tmp2);
 		qinv3.d0 = qinv3.d0*((uint64)2 - tmp3);
 		/* 64 bits: */
-	#ifdef MUL_LOHI64_SUBROUTINE
-		qinv0.d1 = -qinv0.d0*(q0.d1*qinv0.d0 + __MULH64(q0.d0, qinv0.d0));
-		qinv1.d1 = -qinv1.d0*(q1.d1*qinv1.d0 + __MULH64(q1.d0, qinv1.d0));
-		qinv2.d1 = -qinv2.d0*(q2.d1*qinv2.d0 + __MULH64(q2.d0, qinv2.d0));
-		qinv3.d1 = -qinv3.d0*(q3.d1*qinv3.d0 + __MULH64(q3.d0, qinv3.d0));
-	#else
 		MULH64(q0.d0, qinv0.d0, tmp0);
 		MULH64(q1.d0, qinv1.d0, tmp1);
 		MULH64(q2.d0, qinv2.d0, tmp2);
@@ -2290,7 +2238,6 @@ if(~pshift != p+78) {
 		qinv1.d1 = -qinv1.d0*(q1.d1*qinv1.d0 + tmp1);
 		qinv2.d1 = -qinv2.d0*(q2.d1*qinv2.d0 + tmp2);
 		qinv3.d1 = -qinv3.d0*(q3.d1*qinv3.d0 + tmp3);
-	#endif
 		/* 64 bits: */
 		qinv0.d1 &= 0x0000000000003fff;	/* Only want the lower 14 bits here */
 		qinv1.d1 &= 0x0000000000003fff;
@@ -2404,9 +2351,9 @@ if(~pshift != p+78) {
 			"movaps	    (%%rax),%%xmm0	\n\t	movaps	0x10(%%rax),%%xmm8	\n\t"\
 			"movaps	0x20(%%rax),%%xmm2	\n\t	movaps	0x30(%%rax),%%xmm10	\n\t"\
 			"movaps	0x40(%%rax),%%xmm4	\n\t	movaps	0x50(%%rax),%%xmm12	\n\t"\
-			:				/* outputs: none */\
+			: "=x" (xfg0), "=x" (xfg1), "=x" (xfg2), "=x" (xhi0), "=x" (xhi1), "=x" (xhi2)	/* x, for the loop below */\
 			: [__fx0] "m" (fx0)		/* All inputs from memory addresses here */\
-			: "cc","memory","rax","xmm0","xmm2","xmm4","xmm8","xmm10","xmm12"	/* Clobbered registers */\
+			: "cc","memory","rax"	/* Clobbered registers */\
 		);
 
 		#endif
@@ -2951,7 +2898,7 @@ if(~pshift != p+78) {
 
 			for(j = start_index-2; j >= 0; j--)
 			{
-				SSE2_twopmodq78_modmul_q4(fq0,pshift,j);
+				SSE2_twopmodq78_modmul_q4(fq0,pshift,j, xfg0,xfg1,xfg2,xhi0,xhi1,xhi2);
 			}	/* for(j...) */
 
 		  #endif	/* ASM_LOOP */
@@ -2962,8 +2909,8 @@ if(~pshift != p+78) {
 				"movaps	%%xmm2,0x20(%%rax)	\n\t	movaps	%%xmm10,0x30(%%rax)	\n\t"\
 				"movaps	%%xmm4,0x40(%%rax)	\n\t	movaps	%%xmm12,0x50(%%rax)	\n\t"\
 				:				/* outputs: none */\
-				: [__fx0] "m" (fx0)		/* All inputs from memory addresses here */\
-				: "cc","memory","rax","xmm0","xmm2","xmm4","xmm8","xmm10","xmm12"	/* Clobbered registers */\
+				: [__fx0] "m" (fx0), "x" (xfg0), "x" (xfg1), "x" (xfg2), "x" (xhi0), "x" (xhi1), "x" (xhi2)	/* x, from the loop above */\
+				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 
 		#endif	/* OS_BITS = 32 / 64 ? */
@@ -3029,18 +2976,10 @@ if(~pshift != p+78) {
 
 		ASSERT((p >> 63) == 0, "twopmodq78_q4 : p must be < 2^63!");
 		q0.d0 = q1.d0 = q2.d0 = q3.d0 = p+p;
-	#ifdef MUL_LOHI64_SUBROUTINE
-		// MUL_LOHI64 expects a 64-bit high-part pointer, in 32bit builds this buggers us if we try dumping hi-part directly into 32-bit q.d1
-		MUL_LOHI64(q0.d0, k0,&q0.d0,&tmp0);	q0.d1 = tmp0;
-		MUL_LOHI64(q1.d0, k1,&q1.d0,&tmp0);	q1.d1 = tmp0;
-		MUL_LOHI64(q2.d0, k2,&q2.d0,&tmp0);	q2.d1 = tmp0;
-		MUL_LOHI64(q3.d0, k3,&q3.d0,&tmp0);	q3.d1 = tmp0;
-	#else
 		MUL_LOHI64(q0.d0, k0, q0.d0, q0.d1);
 		MUL_LOHI64(q1.d0, k1, q1.d0, q1.d1);
 		MUL_LOHI64(q2.d0, k2, q2.d0, q2.d1);
 		MUL_LOHI64(q3.d0, k3, q3.d0, q3.d1);
-	#endif
 		q0.d0 += 1;	/* Since 2*p*k even, no need to check for overflow here */
 		q1.d0 += 1;
 		q2.d0 += 1;
@@ -3100,12 +3039,6 @@ if(~pshift != p+78) {
 			qinv3.d0 = qinv3.d0*((uint64)2 - tmp3);
 		}
 
-	#ifdef MUL_LOHI64_SUBROUTINE
-		qinv0.d1 = -qinv0.d0*(q0.d1*qinv0.d0 + __MULH64(q0.d0, qinv0.d0));
-		qinv1.d1 = -qinv1.d0*(q1.d1*qinv1.d0 + __MULH64(q1.d0, qinv1.d0));
-		qinv2.d1 = -qinv2.d0*(q2.d1*qinv2.d0 + __MULH64(q2.d0, qinv2.d0));
-		qinv3.d1 = -qinv3.d0*(q3.d1*qinv3.d0 + __MULH64(q3.d0, qinv3.d0));
-	#else
 		MULH64(q0.d0, qinv0.d0, tmp0);
 		MULH64(q1.d0, qinv1.d0, tmp1);
 		MULH64(q2.d0, qinv2.d0, tmp2);
@@ -3115,7 +3048,6 @@ if(~pshift != p+78) {
 		qinv1.d1 = -qinv1.d0*(q1.d1*qinv1.d0 + tmp1);
 		qinv2.d1 = -qinv2.d0*(q2.d1*qinv2.d0 + tmp2);
 		qinv3.d1 = -qinv3.d0*(q3.d1*qinv3.d0 + tmp3);
-	#endif
 		qinv0.d1 &= 0x0000000000003fff;	/* Only want the lower 14 bits here */
 		qinv1.d1 &= 0x0000000000003fff;
 		qinv2.d1 &= 0x0000000000003fff;
@@ -3379,6 +3311,15 @@ if(~pshift != p+78) {
 				, *gq0,*gq1,*gq2/* ,*gqhi52 */, *gqinv0,*gqinv1,*gqinv2, *gx0,*gx1,*gx2
 				, *hq0,*hq1,*hq2/* ,*hqhi52 */, *hqinv0,*hqinv1,*hqinv2, *hx0,*hx1,*hx2
 				, *two26f, *two26i, *two13i;
+		  /* x, carried between the asm statements in these registers - see the X78_REGS* comment in twopmodq80.h: */
+		  #ifdef USE_AVX
+			typedef double x78_vec __attribute__((vector_size(32)));
+			register x78_vec x78r0 __asm__("ymm0"), x78r2 __asm__("ymm2"), x78r4 __asm__("ymm4"), x78r8 __asm__("ymm8"), x78r10 __asm__("ymm10"), x78r12 __asm__("ymm12");
+		  #else
+			typedef double x78_vec __attribute__((vector_size(16)));
+			register x78_vec x78r0 __asm__("xmm0"), x78r1 __asm__("xmm1"), x78r2 __asm__("xmm2"), x78r4 __asm__("xmm4"), x78r5 __asm__("xmm5"), x78r6 __asm__("xmm6"),
+			                 x78r8 __asm__("xmm8"), x78r9 __asm__("xmm9"), x78r10 __asm__("xmm10"), x78r12 __asm__("xmm12"), x78r13 __asm__("xmm13"), x78r14 __asm__("xmm14");
+		  #endif
 
 			if(p != psave)
 			{
@@ -3522,9 +3463,6 @@ if(~pshift != p+78) {
 
 			ASSERT((p >> 63) == 0, "twopmodq78_q8 : p must be < 2^63!");
 			q0.d0 = q1.d0 = q2.d0 = q3.d0 = q4.d0 = q5.d0 = q6.d0 = q7.d0 = p+p;
-		#ifdef MUL_LOHI64_SUBROUTINE
-			#error MUL_LOHI64_SUBROUTINE defined!
-		#endif
 			MUL_LOHI64(q0.d0, k[0], q0.d0, q0.d1);
 			MUL_LOHI64(q1.d0, k[1], q1.d0, q1.d1);
 			MUL_LOHI64(q2.d0, k[2], q2.d0, q2.d1);
@@ -3821,9 +3759,9 @@ if(~pshift != p+78) {
 				"vmovaps	    (%%rax),%%ymm0	\n\t	vmovaps	0x20(%%rax),%%ymm8	\n\t"\
 				"vmovaps	0x40(%%rax),%%ymm2	\n\t	vmovaps	0x60(%%rax),%%ymm10	\n\t"\
 				"vmovaps	0x80(%%rax),%%ymm4	\n\t	vmovaps	0xa0(%%rax),%%ymm12	\n\t"\
-				:				/* outputs: none */\
+				: X78_REGS6_OUT	/* x - see the X78_REGS* comment in twopmodq80.h */\
 				: [__ax0] "m" (ax0)		/* All inputs from memory addresses here */\
-				: "cc","memory","rax","xmm0","xmm2","xmm4","xmm8","xmm10","xmm12"	/* Clobbered registers */\
+				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 
 		#else	// SSE2:
@@ -3833,9 +3771,9 @@ if(~pshift != p+78) {
 				"movaps	    (%%rax),%%xmm0	\n\t	movaps	0x10(%%rax),%%xmm4	\n\t	movaps	0x20(%%rax),%%xmm8	\n\t	movaps	0x30(%%rax),%%xmm12	\n\t"\
 				"movaps	0x40(%%rax),%%xmm1	\n\t	movaps	0x50(%%rax),%%xmm5	\n\t	movaps	0x60(%%rax),%%xmm9	\n\t	movaps	0x70(%%rax),%%xmm13	\n\t"\
 				"movaps	0x80(%%rax),%%xmm2	\n\t	movaps	0x90(%%rax),%%xmm6	\n\t	movaps	0xa0(%%rax),%%xmm10	\n\t	movaps	0xb0(%%rax),%%xmm14	\n\t"\
-				:					/* outputs: none */\
+				: X78_REGS12_OUT	/* x - see the X78_REGS* comment in twopmodq80.h */\
 				: [__ax0] "m" (ax0)	/* All inputs from memory addresses here */\
-				: "cc","memory","rax","xmm0","xmm1","xmm2","xmm4","xmm5","xmm6","xmm8","xmm9","xmm10","xmm12","xmm13","xmm14"	/* Clobbered registers */\
+				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 
 		#endif
@@ -3866,8 +3804,8 @@ if(~pshift != p+78) {
 				"vmovaps	%%ymm2,0x40(%%rax)	\n\t	vmovaps	%%ymm10,0x60(%%rax)	\n\t"\
 				"vmovaps	%%ymm4,0x80(%%rax)	\n\t	vmovaps	%%ymm12,0xa0(%%rax)	\n\t"\
 				:				/* outputs: none */\
-				: [__ax0] "m" (ax0)		/* All inputs from memory addresses here */\
-				: "cc","memory","rax","xmm0","xmm2","xmm4","xmm8","xmm10","xmm12"	/* Clobbered registers */\
+				: [__ax0] "m" (ax0)	, X78_REGS6_IN	/* x - see the X78_REGS* comment in twopmodq80.h */\
+				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 
 		#else	// SSE2:
@@ -3878,8 +3816,8 @@ if(~pshift != p+78) {
 				"movaps	%%xmm1,0x40(%%rax)	\n\t	movaps	%%xmm5,0x50(%%rax)	\n\t	movaps	%%xmm9 ,0x60(%%rax)	\n\t	movaps	%%xmm13,0x70(%%rax)	\n\t"\
 				"movaps	%%xmm2,0x80(%%rax)	\n\t	movaps	%%xmm6,0x90(%%rax)	\n\t	movaps	%%xmm10,0xa0(%%rax)	\n\t	movaps	%%xmm14,0xb0(%%rax)	\n\t"\
 				:					/* outputs: none */\
-				: [__ax0] "m" (ax0)	/* All inputs from memory addresses here */\
-				: "cc","memory","rax","xmm0","xmm1","xmm2","xmm4","xmm5","xmm6","xmm8","xmm9","xmm10","xmm12","xmm13","xmm14"	/* Clobbered registers */\
+				: [__ax0] "m" (ax0), X78_REGS12_IN	/* x - see the X78_REGS* comment in twopmodq80.h */\
+				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 
 		#endif
@@ -4885,6 +4823,10 @@ if(~pshift != p+78) {
 		  #ifndef USE_AVX2
 			double *fx1[16],*fx2[16];
 		  #endif
+			/* x, carried between the asm statements in these registers - see the X78_REGS* comment in twopmodq80.h: */
+			typedef double x78_vec __attribute__((vector_size(32)));
+			register x78_vec x78r0 __asm__("ymm0"), x78r1 __asm__("ymm1"), x78r2 __asm__("ymm2"), x78r4 __asm__("ymm4"), x78r5 __asm__("ymm5"), x78r6 __asm__("ymm6"),
+			                 x78r8 __asm__("ymm8"), x78r9 __asm__("ymm9"), x78r10 __asm__("ymm10"), x78r12 __asm__("ymm12"), x78r13 __asm__("ymm13"), x78r14 __asm__("ymm14");
 
 		#if FAC_DEBUG
 			if(dbg) printf("%s with p = %" PRIu64 ", k[] = %" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
@@ -5055,9 +4997,6 @@ if(~pshift != p+78) {
 		= ax0 + 8*[0x64,0x8c) = ax0 + [0x320,0x460) = (ax0 + 0x320) + [0,0x140)  available for debug ***/
 		#endif
 
-		#ifdef MUL_LOHI64_SUBROUTINE
-			#error MUL_LOHI64_SUBROUTINE defined!
-		#endif
 			ASSERT((p >> 63) == 0, "twopmodq78_q16: p must be < 2^63!");
 			for(j = 0; j < 16; j++)
 			{
@@ -5175,9 +5114,14 @@ if(~pshift != p+78) {
 				"vfmadd132pd %%ymm3,%%ymm0,%%ymm2		\n\t vfmadd132pd %%ymm3,%%ymm4,%%ymm6	\n\t vfmadd132pd %%ymm3,%%ymm8,%%ymm10	\n\t vfmadd132pd %%ymm3,%%ymm12,%%ymm14	\n\t"/* (qinv0 + 2^26*qinv1)*/\
 					"vmovaps	%%ymm2,0x080(%%rax)		\n\t	vmovaps	%%ymm6,0x0a0(%%rax)		\n\t	vmovaps	%%ymm10,0x0c0(%%rax)	\n\t	vmovaps	%%ymm14,0x0e0(%%rax)	\n\t"\
 					"vmovaps	0x100(%%rax),%%ymm2		\n\t	vmovaps	0x120(%%rax),%%ymm6		\n\t	vmovaps	0x140(%%rax),%%ymm10	\n\t	vmovaps	0x160(%%rax),%%ymm14	\n\t"\
+					"movq	%[__fx0],%%rax	\n\t"/* Leave qinv << zshift in fx0[], for SSE2_twopmodq78_modmul_q16_iter1() to load: */\
+					"vmovaps	%%ymm0,     (%%rax)	\n\t	vmovaps	%%ymm4,0x020(%%rax)	\n\t	vmovaps	%%ymm8 ,0x040(%%rax)	\n\t	vmovaps	%%ymm12,0x060(%%rax)	\n\t"\
+					"vmovaps	%%ymm1,0x080(%%rax)	\n\t	vmovaps	%%ymm5,0x0a0(%%rax)	\n\t	vmovaps	%%ymm9 ,0x0c0(%%rax)	\n\t	vmovaps	%%ymm13,0x0e0(%%rax)	\n\t"\
+					"vmovaps	%%ymm2,0x100(%%rax)	\n\t	vmovaps	%%ymm6,0x120(%%rax)	\n\t	vmovaps	%%ymm10,0x140(%%rax)	\n\t	vmovaps	%%ymm14,0x160(%%rax)	\n\t"\
 					:					/* outputs: none */\
 					: [__fqinv0] "m" (dptr)	/* All inputs from memory addresses here */\
 					 ,[__two26f] "m" (two26f)	\
+					 ,[__fx0]	 "m" (fx0[0])	\
 					: "cc","memory","rax","rsi","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6", "xmm8","xmm9","xmm10", "xmm12","xmm13","xmm14"	/* Clobbered registers */\
 				);
 			} else if(zshift < 52) {
@@ -5196,9 +5140,14 @@ if(~pshift != p+78) {
 					"vmovaps	%%ymm1,%%ymm2			\n\t	vmovaps	%%ymm5,%%ymm6			\n\t	vmovaps	%%ymm9,%%ymm10			\n\t	vmovaps	%%ymm13,%%ymm14			\n\t"\
 					"vmovaps	%%ymm0,%%ymm1			\n\t	vmovaps	%%ymm4,%%ymm5			\n\t	vmovaps	%%ymm8,%%ymm9			\n\t	vmovaps	%%ymm12,%%ymm13			\n\t"\
 					"vxorpd		%%ymm0,%%ymm0,%%ymm0	\n\t	vxorpd	%%ymm4,%%ymm4,%%ymm4	\n\t	vxorpd	%%ymm8,%%ymm8,%%ymm8	\n\t	vxorpd	%%ymm12,%%ymm12,%%ymm12	\n\t"\
+					"movq	%[__fx0],%%rax	\n\t"/* Leave qinv << zshift in fx0[], for SSE2_twopmodq78_modmul_q16_iter1() to load: */\
+					"vmovaps	%%ymm0,     (%%rax)	\n\t	vmovaps	%%ymm4,0x020(%%rax)	\n\t	vmovaps	%%ymm8 ,0x040(%%rax)	\n\t	vmovaps	%%ymm12,0x060(%%rax)	\n\t"\
+					"vmovaps	%%ymm1,0x080(%%rax)	\n\t	vmovaps	%%ymm5,0x0a0(%%rax)	\n\t	vmovaps	%%ymm9 ,0x0c0(%%rax)	\n\t	vmovaps	%%ymm13,0x0e0(%%rax)	\n\t"\
+					"vmovaps	%%ymm2,0x100(%%rax)	\n\t	vmovaps	%%ymm6,0x120(%%rax)	\n\t	vmovaps	%%ymm10,0x140(%%rax)	\n\t	vmovaps	%%ymm14,0x160(%%rax)	\n\t"\
 					:					/* outputs: none */\
 					: [__fqinv0] "m" (dptr)	/* All inputs from memory addresses here */\
 					 ,[__two26f] "m" (two26f)	\
+					 ,[__fx0]	 "m" (fx0[0])	\
 					: "cc","memory","rax","rsi","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6", "xmm8","xmm9","xmm10", "xmm12","xmm13","xmm14"	/* Clobbered registers */\
 				);
 			} else if(zshift < 78) {
@@ -5217,9 +5166,14 @@ if(~pshift != p+78) {
 					"vmovaps	%%ymm0,%%ymm2			\n\t	vmovaps	%%ymm4,%%ymm6			\n\t	vmovaps	%%ymm8,%%ymm10			\n\t	vmovaps	%%ymm12,%%ymm14			\n\t"\
 					"vxorpd		%%ymm0,%%ymm0,%%ymm0	\n\t	vxorpd	%%ymm4,%%ymm4,%%ymm4	\n\t	vxorpd	%%ymm8,%%ymm8,%%ymm8	\n\t	vxorpd	%%ymm12,%%ymm12,%%ymm12	\n\t"\
 					"vxorpd		%%ymm1,%%ymm1,%%ymm1	\n\t	vxorpd	%%ymm5,%%ymm5,%%ymm5	\n\t	vxorpd	%%ymm9,%%ymm9,%%ymm9	\n\t	vxorpd	%%ymm13,%%ymm13,%%ymm13	\n\t"\
+					"movq	%[__fx0],%%rax	\n\t"/* Leave qinv << zshift in fx0[], for SSE2_twopmodq78_modmul_q16_iter1() to load: */\
+					"vmovaps	%%ymm0,     (%%rax)	\n\t	vmovaps	%%ymm4,0x020(%%rax)	\n\t	vmovaps	%%ymm8 ,0x040(%%rax)	\n\t	vmovaps	%%ymm12,0x060(%%rax)	\n\t"\
+					"vmovaps	%%ymm1,0x080(%%rax)	\n\t	vmovaps	%%ymm5,0x0a0(%%rax)	\n\t	vmovaps	%%ymm9 ,0x0c0(%%rax)	\n\t	vmovaps	%%ymm13,0x0e0(%%rax)	\n\t"\
+					"vmovaps	%%ymm2,0x100(%%rax)	\n\t	vmovaps	%%ymm6,0x120(%%rax)	\n\t	vmovaps	%%ymm10,0x140(%%rax)	\n\t	vmovaps	%%ymm14,0x160(%%rax)	\n\t"\
 					:					/* outputs: none */\
 					: [__fqinv0] "m" (dptr)	/* All inputs from memory addresses here */\
 					 ,[__two26f] "m" (two26f)	\
+					 ,[__fx0]	 "m" (fx0[0])	\
 					: "cc","memory","rax","rsi","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6", "xmm8","xmm9","xmm10", "xmm12","xmm13","xmm14"	/* Clobbered registers */\
 				);
 			} else {
@@ -5260,9 +5214,9 @@ if(~pshift != p+78) {
 				"vmovaps	     (%%rax),%%ymm0	\n\t	vmovaps	0x020(%%rax),%%ymm4	\n\t	vmovaps	0x040(%%rax),%%ymm8		\n\t	vmovaps	0x060(%%rax),%%ymm12	\n\t"\
 				"vmovaps	0x080(%%rax),%%ymm1	\n\t	vmovaps	0x0a0(%%rax),%%ymm5	\n\t	vmovaps	0x0c0(%%rax),%%ymm9		\n\t	vmovaps	0x0e0(%%rax),%%ymm13	\n\t"\
 				"vmovaps	0x100(%%rax),%%ymm2	\n\t	vmovaps	0x120(%%rax),%%ymm6	\n\t	vmovaps	0x140(%%rax),%%ymm10	\n\t	vmovaps	0x160(%%rax),%%ymm14	\n\t"\
-				:					/* outputs: none */\
+				: X78_REGS12_OUT	/* x - see the X78_REGS* comment in twopmodq80.h */\
 				: [__fx0] "m" (dptr)	/* All inputs from memory addresses here */\
-				: "cc","memory","rax","xmm0","xmm1","xmm2","xmm4","xmm5","xmm6","xmm8","xmm9","xmm10","xmm12","xmm13","xmm14"	/* Clobbered registers */\
+				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 		#endif
 
@@ -5354,10 +5308,10 @@ if(~pshift != p+78) {
 				"addq	%%rdx,%%rcx		\n\t"\
 				"addq	%%rcx,%%rax		\n\t"\
 				"movq	%%rax,%[__result]	\n\t"\
-				: [__result] "=m" (r)	/* outputs: the template stores into these */\
+				: [__result] "=m" (r), X78_REGS12_INOUT	/* outputs: the template stores into r, and overwrites x */\
 				: [__fq0] "m" (dptr)	/* All inputs from memory addresses here */\
 				 ,[__two26f] "m" (two26f)	\
-				: "cc","memory","cl","rax","rbx","rcx","rdx","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15"	/* Clobbered registers */\
+				: "cc","memory","cl","rax","rbx","rcx","rdx","xmm3","xmm7","xmm11","xmm15"	/* Clobbered registers */\
 			);
 
 		#else	// AVX code uses legacy convert-back-to-int code:
@@ -5369,8 +5323,8 @@ if(~pshift != p+78) {
 				"vmovaps	%%ymm1,0x080(%%rax)	\n\t	vmovaps	%%ymm5,0x0a0(%%rax)	\n\t	vmovaps	%%ymm9 ,0x0c0(%%rax)	\n\t	vmovaps	%%ymm13,0x0e0(%%rax)	\n\t"\
 				"vmovaps	%%ymm2,0x100(%%rax)	\n\t	vmovaps	%%ymm6,0x120(%%rax)	\n\t	vmovaps	%%ymm10,0x140(%%rax)	\n\t	vmovaps	%%ymm14,0x160(%%rax)	\n\t"\
 				:					/* outputs: none */\
-				: [__fx0] "m" (dptr)	/* All inputs from memory addresses here */\
-				: "cc","memory","rax","xmm0","xmm1","xmm2","xmm4","xmm5","xmm6","xmm8","xmm9","xmm10","xmm12","xmm13","xmm14"	/* Clobbered registers */\
+				: [__fx0] "m" (dptr), X78_REGS12_IN	/* x - see the X78_REGS* comment in twopmodq80.h */\
+				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 
 		  #if FAC_DEBUG
@@ -5705,9 +5659,6 @@ if(~pshift != p+78) {
 
 		#endif
 
-		#ifdef MUL_LOHI64_SUBROUTINE
-			#error MUL_LOHI64_SUBROUTINE defined!
-		#endif
 			ASSERT((p >> 63) == 0, "twopmodq78_q32: p must be < 2^63!");
 
 		#ifdef USE_AVX512_I
@@ -6456,9 +6407,6 @@ if(~pshift != p+78) {
 
 		#endif
 
-		#ifdef MUL_LOHI64_SUBROUTINE
-			#error MUL_LOHI64_SUBROUTINE defined!
-		#endif
 			ASSERT((p >> 63) == 0, "twopmodq78_q64: p must be < 2^63!");
 
 		#ifdef USE_AVX512_I
