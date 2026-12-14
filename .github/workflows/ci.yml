@@ -114,7 +114,12 @@ jobs:
             # M(127) only ever passed because a stray -DTRYQ=4 sent that build down the single-word
             # path instead. 521 is the smallest Mersenne-prime exponent every word variant handles,
             # and costs slightly less than 127 did (726k trial divides vs 1.66M).
-            (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(nproc --all)")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
         MODES=( NOSIMD )
         if [[ $HOSTTYPE == aarch64 ]]; then
@@ -230,7 +235,12 @@ jobs:
         for s in "${TESTS[@]::${#TESTS[@]}-1}"; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
         for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(nproc --all)")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
         for mode in NOSIMD; do
             cd "../obj_${mode}"
@@ -322,8 +332,10 @@ jobs:
           ln -sf ../../obj/Mlucas .
           for s in tt t s; do time ./Mlucas -s $s |& tee -a test.log; done
           for s in tt t s; do time ./Mlucas -prp -s $s |& tee -a test.log; done
+          cd ..
           for word in '' {{1..4},n}word; do
-              (cd "../../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+              cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+              time "./Mfactor${word:+_$word}" -m 521 -bmax 20
           done
           MODES=( NOSIMD )
           if [[ $HOSTTYPE == aarch64 ]]; then
@@ -334,7 +346,6 @@ jobs:
                   MODES+=( AVX512 )
               fi
           fi
-          cd ..
           for mode in "${MODES[@]}"; do
               cd "../obj_${mode}"
               for s in tt t; do time ./Mlucas -s $s |& tee -a test.log; done
@@ -474,7 +485,12 @@ jobs:
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
         if [[ $HOSTTYPE == aarch64 ]]; then mode=NOSIMD; else mode=; fi
         for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(nproc --all)")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
         MODES=( NOSIMD )
         if [[ $HOSTTYPE == aarch64 ]]; then
@@ -604,7 +620,11 @@ jobs:
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
         for word in '' {{1..4},n}word; do
             cd "../obj_mfac${word:+_$word}_avx512_knl"
-            "../$SDE_DIR/sde64" -knl -- "./Mfactor${word:+_$word}" -m 521 -bmax 20
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(nproc --all)")
+            fi
+            "../$SDE_DIR/sde64" -knl -- "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
     - uses: actions/upload-artifact@v7
       if: always()
@@ -673,7 +693,12 @@ jobs:
         fi
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
         for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(nproc --all)")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
     - uses: actions/upload-artifact@v7
       if: always()
@@ -723,11 +748,12 @@ jobs:
         time ./Mlucas -prp -s tt -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
         for word in '' {{1..4},n}word; do
+            cd "../obj_mfac${word:+_$word}"
             args=()
             if [[ $word != nword ]]; then
                 args+=(-nthread "$(nproc --all)")
             fi
-            (cd "../obj_mfac${word:+_$word}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}")
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
     - uses: actions/upload-artifact@v7
       if: always()
@@ -864,7 +890,12 @@ jobs:
         # built these, so it costs no extra build time.
         if [[ $HOSTTYPE == arm64 ]]; then mode=NOSIMD; else mode=; fi
         for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(sysctl -n hw.ncpu)")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
         MODES=( NOSIMD )
         if [[ $HOSTTYPE == arm64 ]]; then
@@ -951,8 +982,10 @@ jobs:
           ln -sf ../../obj/Mlucas .
           for s in tt t s; do time ./Mlucas -s $s 2>&1 | tee -a test.log; done
           for s in tt t s; do time ./Mlucas -prp -s $s 2>&1 | tee -a test.log; done
+          cd ..
           for word in '' {{1..4},n}word; do
-              (cd "../../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+              cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+              time "./Mfactor${word:+_$word}" -m 521 -bmax 20
           done
           MODES=( NOSIMD )
           if [[ $HOSTTYPE == arm64 ]]; then
@@ -963,7 +996,6 @@ jobs:
                   MODES+=( AVX512 )
               fi
           fi
-          cd ..
           for mode in "${MODES[@]}"; do
               cd "../obj_${mode}"
               for s in tt t; do time ./Mlucas -s $s 2>&1 | tee -a test.log; done
@@ -1026,7 +1058,12 @@ jobs:
         for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
         for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}_nosimd" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}_nosimd"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(sysctl -n hw.ncpu)")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
     - uses: actions/upload-artifact@v7
       if: always()
@@ -1072,11 +1109,12 @@ jobs:
         time ./Mlucas -prp -s tt -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
         for word in '' {{1..4},n}word; do
+            cd "../obj_mfac${word:+_$word}_nosimd"
             args=()
             if [[ $word != nword ]]; then
                 args+=(-nthread "$(sysctl -n hw.ncpu)")
             fi
-            (cd "../obj_mfac${word:+_$word}_nosimd" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}")
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
     - uses: actions/upload-artifact@v7
       if: always()
@@ -1167,7 +1205,12 @@ jobs:
         # coverage: this VM may not be able to execute what they target
         if [ "${{ matrix.arch }}" = aarch64 ]; then mode=NOSIMD; else mode=; fi
         for word in '' 1word 2word 3word 4word nword; do
-            (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+            args=
+            if [ "$word" != nword ]; then
+                args="-nthread $(sysctl -n hw.ncpu)"
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 $args
         done
         MODES=NOSIMD
         if [ "${{ matrix.arch }}" = aarch64 ]; then
@@ -1278,7 +1321,12 @@ jobs:
         # built these, so it costs no extra build time.
         if [[ "${{ matrix.os }}" == *-arm ]]; then mode=NOSIMD; else mode=; fi
         for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$NUMBER_OF_PROCESSORS")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
         MODES=( NOSIMD )
         if [[ "${{ matrix.os }}" == *-arm ]]; then
@@ -1350,7 +1398,12 @@ jobs:
         for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))"
         for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$NUMBER_OF_PROCESSORS")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
     - uses: actions/upload-artifact@v7
       if: always()
