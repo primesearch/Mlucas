@@ -61,7 +61,7 @@ jobs:
         else
             $CC -dM -E -march=native - </dev/null
         fi
-    - name: Script
+    - name: Build
       run: |
         set -x -o pipefail
         lscpu
@@ -91,6 +91,10 @@ jobs:
         echo -e '## Warnings\n```' >> $GITHUB_STEP_SUMMARY
         grep 'warning:' build.log | sed 's/\x1B\[\([0-9]\+\(;[0-9]\+\)*\)\?[mK]//g' | awk '{ print $NF }' | sort | uniq -c | sort -nr >> $GITHUB_STEP_SUMMARY
         echo '```' >> $GITHUB_STEP_SUMMARY
+    - name: Script
+      run: |
+        set -x -o pipefail
+        cd obj
         # Ladder stops at 'm'. The 'l' self-test (FFT lengths 16M-60M) ran here on every push and
         # every pull request and was most of this job's self-test time; it now runs monthly against
         # main in selftest-large.yml, together with 'h', and on demand via its workflow_dispatch.
@@ -121,6 +125,7 @@ jobs:
             fi
             time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
+        sed -i 's/^MAX=29/MAX=22/' ../config-fermat.sh
         MODES=( NOSIMD )
         if [[ $HOSTTYPE == aarch64 ]]; then
             MODES+=( ASIMD )
@@ -134,6 +139,17 @@ jobs:
             cd "../obj_${mode}"
             for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
             for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            if [[ $HOSTTYPE != aarch64 ]]; then
+                bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
+                for word in '' {{1..4},n}word; do
+                    cd "../obj_mfac${word:+_$word}_${mode}"
+                    args=()
+                    if [[ $word != nword ]]; then
+                        args+=(-nthread "$(nproc --all)")
+                    fi
+                    time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+                done
+            fi
         done
     - name: Test
       run: |
@@ -242,10 +258,20 @@ jobs:
             fi
             time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
+        sed -i 's/^MAX=.*/MAX=22/' ../config-fermat.sh
         for mode in NOSIMD; do
             cd "../obj_${mode}"
             for s in tt t; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
             for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
+            for word in '' {{1..4},n}word; do
+                cd "../obj_mfac${word:+_$word}_${mode}"
+                args=()
+                if [[ $word != nword ]]; then
+                    args+=(-nthread "$(nproc --all)")
+                fi
+                time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+            done
         done
         EOF
     - uses: actions/upload-artifact@v7
@@ -337,6 +363,7 @@ jobs:
               cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
               time "./Mfactor${word:+_$word}" -m 521 -bmax 20
           done
+          sed -i 's/^MAX=.*/MAX=22/' ../config-fermat.sh
           MODES=( NOSIMD )
           if [[ $HOSTTYPE == aarch64 ]]; then
               MODES+=( ASIMD )
@@ -350,6 +377,13 @@ jobs:
               cd "../obj_${mode}"
               for s in tt t; do time ./Mlucas -s $s |& tee -a test.log; done
               for s in tt t; do time ./Mlucas -prp -s $s |& tee -a test.log; done
+              if [[ $HOSTTYPE != aarch64 ]]; then
+                  bash -e -o pipefail -- ../config-fermat.sh
+                  for word in '' {{1..4},n}word; do
+                      cd "../obj_mfac${word:+_$word}_${mode}"
+                      time "./Mfactor${word:+_$word}" -m 521 -bmax 20
+                  done
+              fi
           done
       - name: Fermat self-tests F15-F28
         run: |
@@ -388,6 +422,9 @@ jobs:
         path: |
           obj*/build.log
           obj*/test.log
+          obj*/mlucas.cfg
+          obj*/config-fermat.log
+          obj*/fermat.cfg
           selftest/*/test.log
           selftest/*/mlucas.cfg
           selftest/*/config-fermat.log
@@ -492,6 +529,7 @@ jobs:
             fi
             time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
+        sed -i 's/^MAX=.*/MAX=22/' ../config-fermat.sh
         MODES=( NOSIMD )
         if [[ $HOSTTYPE == aarch64 ]]; then
             MODES+=( ASIMD )
@@ -505,6 +543,17 @@ jobs:
             cd "../obj_${mode}"
             for s in tt t; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
             for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            if [[ $HOSTTYPE != aarch64 ]]; then
+                bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
+                for word in '' {{1..4},n}word; do
+                    cd "../obj_mfac${word:+_$word}_${mode}"
+                    args=()
+                    if [[ $word != nword ]]; then
+                        args+=(-nthread "$(nproc --all)")
+                    fi
+                    time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+                done
+            fi
         done
         EOF
     - uses: actions/upload-artifact@v7
@@ -849,7 +898,7 @@ jobs:
         else
             clang -dM -E -march=native - </dev/null
         fi
-    - name: Script
+    - name: Build
       run: |
         set -x -o pipefail
         sysctl -a
@@ -873,6 +922,10 @@ jobs:
         echo -e '## Warnings\n```' >> $GITHUB_STEP_SUMMARY
         grep 'warning:' build.log | sed 's/\x1B\[\([0-9]\+\(;[0-9]\+\)*\)\?[mK]//g' | grep -v '^ld:' | awk '{ print $NF }' | sort | uniq -c | sort -nr >> $GITHUB_STEP_SUMMARY
         echo '```' >> $GITHUB_STEP_SUMMARY
+    - name: Script
+      run: |
+        set -x -o pipefail
+        cd obj
         # Ladder stops at 'm'; 'l' runs monthly against main in selftest-large.yml. See the note in
         # the Linux job above.
         for s in tt t s m; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
@@ -897,6 +950,7 @@ jobs:
             fi
             time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
+        sed -i '' 's/^MAX=29/MAX=22/' ../config-fermat.sh
         MODES=( NOSIMD )
         if [[ $HOSTTYPE == arm64 ]]; then
             MODES+=( ASIMD )
@@ -910,6 +964,17 @@ jobs:
             cd "../obj_${mode}"
             for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
             for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+            if [[ $HOSTTYPE != arm64 ]]; then
+                bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
+                for word in '' {{1..4},n}word; do
+                    cd "../obj_mfac${word:+_$word}_${mode}"
+                    args=()
+                    if [[ $word != nword ]]; then
+                        args+=(-nthread "$(sysctl -n hw.ncpu)")
+                    fi
+                    time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+                done
+            fi
         done
     - uses: actions/upload-artifact@v7
       if: always()
@@ -987,6 +1052,7 @@ jobs:
               cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
               time "./Mfactor${word:+_$word}" -m 521 -bmax 20
           done
+          sed -i '' 's/^MAX=.*/MAX=22/' ../config-fermat.sh
           MODES=( NOSIMD )
           if [[ $HOSTTYPE == arm64 ]]; then
               MODES+=( ASIMD )
@@ -1000,6 +1066,13 @@ jobs:
               cd "../obj_${mode}"
               for s in tt t; do time ./Mlucas -s $s 2>&1 | tee -a test.log; done
               for s in tt t; do time ./Mlucas -prp -s $s 2>&1 | tee -a test.log; done
+              if [[ $HOSTTYPE != arm64 ]]; then
+                  bash -e -o pipefail -- ../config-fermat.sh
+                  for word in '' {{1..4},n}word; do
+                      cd "../obj_mfac${word:+_$word}_${mode}"
+                      time "./Mfactor${word:+_$word}" -m 521 -bmax 20
+                  done
+              fi
           done
       - name: Fermat self-tests F15-F28
         run: |
@@ -1016,6 +1089,9 @@ jobs:
         path: |
           obj*/build.log
           obj*/test.log
+          obj*/mlucas.cfg
+          obj*/config-fermat.log
+          obj*/fermat.cfg
           selftest/*/test.log
           selftest/*/mlucas.cfg
           selftest/*/config-fermat.log
@@ -1168,7 +1244,7 @@ jobs:
         else
             $CC -dM -E -march=native - </dev/null
         fi
-    - name: Script
+    - name: Build
       shell: freebsd {0}
       run: |
         set -ex ${{ matrix.release != '10' && '-o pipefail' || '' }}
@@ -1194,6 +1270,10 @@ jobs:
                 (cd obj_mfac${word:+_$word}${mode:+_$mode}; make clean)
             done
         done
+    - name: Script
+      shell: freebsd {0}
+      run: |
+        set -ex ${{ matrix.release != '10' && '-o pipefail' || '' }}
         cd obj
         for s in tt t s m; do time ./Mlucas -s "$s" -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
         for s in tt t s; do time ./Mlucas -prp -s "$s" -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
@@ -1212,6 +1292,7 @@ jobs:
             fi
             time "./Mfactor${word:+_$word}" -m 521 -bmax 20 $args
         done
+        sed -i '' 's/^MAX=.*/MAX=22/' ../config-fermat.sh
         MODES=NOSIMD
         if [ "${{ matrix.arch }}" = aarch64 ]; then
             MODES="$MODES ASIMD"
@@ -1231,6 +1312,17 @@ jobs:
             cd "../obj_${mode}"
             for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
             for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+            if [ "${{ matrix.arch }}" != aarch64 ]; then
+                bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
+                for word in '' 1word 2word 3word 4word nword; do
+                    cd "../obj_mfac${word:+_$word}_${mode}"
+                    args=
+                    if [ "$word" != nword ]; then
+                        args="-nthread $(sysctl -n hw.ncpu)"
+                    fi
+                    time "./Mfactor${word:+_$word}" -m 521 -bmax 20 $args
+                done
+            fi
         done
     - uses: actions/upload-artifact@v7
       if: always()
@@ -1285,7 +1377,7 @@ jobs:
         else
             $CC -dM -E -march=native - </dev/null
         fi
-    - name: Script
+    - name: Build
       shell: bash
       run: |
         set -x
@@ -1305,6 +1397,10 @@ jobs:
                 (cd obj_mfac${word:+_$word}${mode:+_$mode}; make clean)
             done
         done
+    - name: Script
+      shell: bash
+      run: |
+        set -x
         cd obj
         # Ladder stops at 'm'; 'l' runs monthly against main in selftest-large.yml. See the note in
         # the Linux job above.
@@ -1328,6 +1424,7 @@ jobs:
             fi
             time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
+        sed -i 's/^MAX=29/MAX=22/' ../config-fermat.sh
         MODES=( NOSIMD )
         if [[ "${{ matrix.os }}" == *-arm ]]; then
             MODES+=( ASIMD )
@@ -1341,6 +1438,17 @@ jobs:
             cd "../obj_${mode}"
             for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
             for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
+            if [[ "${{ matrix.os }}" != *-arm ]]; then
+                bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))"
+                for word in '' {{1..4},n}word; do
+                    cd "../obj_mfac${word:+_$word}_${mode}"
+                    args=()
+                    if [[ $word != nword ]]; then
+                        args+=(-nthread "$NUMBER_OF_PROCESSORS")
+                    fi
+                    time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+                done
+            fi
         done
     - uses: actions/upload-artifact@v7
       if: always()
