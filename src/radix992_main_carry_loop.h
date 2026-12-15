@@ -43,9 +43,9 @@ for(int k=1; k <= khi; k++)	/* Do n/(radix(1)*nwt) outer loop executions...	*/
 	// mode this is bit-identical to the old code; in SIMD builds the loop-trip count grows by RE_IM_STRIDE,
 	// which is correct - it is the same total work the scalar build does, and radix992 has no SIMD DFT to be
 	// faster with. This is a correctness fix, not a performance one.
-	for(j = jstart; j < jhi; j += 2)
+	for(j = jstart; j < jhi; j += 2)	// SIMD version, for if/when this file has a SIMD carry: j += stride
 	{
-		j1 = RADIX992_J1(j);
+		j1 = RADIX992_J1(j);	// SIMD version: j1 = j;
 		j1 = j1 + ( (j1 >> DAT_BITS) << PAD_BITS );	/* padded-array fetch index is here */
 		j2 = j1 + RE_IM_STRIDE;
 

@@ -206,6 +206,7 @@ int radix992_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[]
 !   storage scheme, and radix8_ditN_cy_dif1 for details on the reduced-length weights array scheme.
 */
 	const char func[] = "radix992_ditN_cy_dif1";
+	//const int stride = (int)RE_IM_STRIDE << 1;	// main-array loop stride = 2*RE_IM_STRIDE; unused until this file has a SIMD carry
 	int NDIVR,i,j,j1,jt,jstart,jhi,full_pass,khi,l,outer;
 #ifndef MULTITHREAD
 	int j2,jp,ntmp;
@@ -1441,7 +1442,7 @@ int radix992_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[]
 				jstart = 0;
 				jhi = NDIVR/CY_THREADS;	// The earlier setting = NDIVR/CY_THREADS/2 was for simulating bjmodn evolution, must double that here
 				// khi = 1 for Fermat-mod, thus no outer loop needed here
-				for(j = jstart; j < jhi; j += 2)	// v21: logical stride 2, matching the main carry loop
+				for(j = jstart; j < jhi; j += 2)	// v21: logical stride 2, matching the main carry loop; SIMD: j += stride
 				{
 					for(i = 0; i < ODD_RADIX; i++) {
 					#if 1//ndef USE_SSE2	// Scalar-double mode uses non-pointerized icycle values:
@@ -1511,7 +1512,20 @@ int radix992_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[]
 			symbols are #undef'd at the top - while L2_SZ_VD still carried the build's true vector width.) */
 			tidx_mod_stride = target_idx & 1;	// [0|1] = the target word is the [Re|Im] part of its complex datum
 			target_idx -= tidx_mod_stride;		// ...whose (even) logical index within the sub-chain is this
+			// SIMD version, for if/when this file has a SIMD carry:
+			// Now compute the doubles-pointer offset of the target double w.r.to the SIMD s1p00-... data layout:
+		//	tidx_mod_stride = target_idx & (stride-1);	// Stride a power of 2, so can use AND-minus-1 for mod
+		//	target_idx -= tidx_mod_stride;
 		//	printf("Iter %d: cy_shift = %d, target_idx,tidx_mod_stride,target_set = %d,%d,%d\n",iter,(itmp64 & 255),target_idx,tidx_mod_stride,target_set);
+			// SIMD version, for if/when this file has a SIMD carry:
+		//#ifdef USE_AVX512
+		//	tidx_mod_stride = br16[tidx_mod_stride];
+		//#elif defined(USE_AVX)
+		//	tidx_mod_stride = br8[tidx_mod_stride];
+		//#elif defined(USE_SSE2)
+		//	tidx_mod_stride = br4[tidx_mod_stride];
+		//#endif
+		//	target_set = (target_set<<(L2_SZ_VD-2)) + tidx_mod_stride;
 			target_set = (target_set<<1) + tidx_mod_stride;
 			target_cy  = target_wtfwd * (-(int)(2u << (itmp64 & 255)));
 		} else {
@@ -2139,6 +2153,18 @@ void radix992_dif_pass1(double a[], int n)
 		// scalar-laid-out (the USE_AVX512 arm that #211 added was just as dead). RADIX992_J1 keys off RE_IM_STRIDE, which
 		// the #undefs do not touch, and covers the AVX-512 (br16) case:
 		j1 = RADIX992_J1(j);
+	/* Original selection, for if/when this file has SIMD code paths (equivalent to RADIX992_J1 once the
+	SIMD symbols are no longer #undef'd above):
+	#ifdef USE_AVX512
+		j1 = (j & mask03) + br16[j&15];
+	#elif defined(USE_AVX)
+		j1 = (j & mask02) + br8[j&7];
+	#elif defined(USE_SSE2)
+		j1 = (j & mask01) + br4[j&3];
+	#else
+		j1 = j;
+	#endif
+	*/
 		j1 =j1 + ( (j1>> DAT_BITS) << PAD_BITS );	/* padded-array fetch index is here */
 		//j2 = j1+RE_IM_STRIDE;
 
@@ -2585,6 +2611,18 @@ void radix992_dit_pass1(double a[], int n)
 		// scalar-laid-out (the USE_AVX512 arm that #211 added was just as dead). RADIX992_J1 keys off RE_IM_STRIDE, which
 		// the #undefs do not touch, and covers the AVX-512 (br16) case:
 		j1 = RADIX992_J1(j);
+	/* Original selection, for if/when this file has SIMD code paths (equivalent to RADIX992_J1 once the
+	SIMD symbols are no longer #undef'd above):
+	#ifdef USE_AVX512
+		j1 = (j & mask03) + br16[j&15];
+	#elif defined(USE_AVX)
+		j1 = (j & mask02) + br8[j&7];
+	#elif defined(USE_SSE2)
+		j1 = (j & mask01) + br4[j&3];
+	#else
+		j1 = j;
+	#endif
+	*/
 		j1 =j1 + ( (j1>> DAT_BITS) << PAD_BITS );	/* padded-array fetch index is here */
 		//j2 = j1+RE_IM_STRIDE;
 	/*
@@ -2918,6 +2956,7 @@ void radix992_dit_pass1(double a[], int n)
 		struct cy_thread_data_t* thread_arg = targ;	// Move to top because scalar-mode carry pointers taken directly from it
 		double *addr,*addi;
 		struct complex *tptr;
+		//const int stride = (int)RE_IM_STRIDE << 1;	// main-array loop stride = 2*RE_IM_STRIDE; unused until this file has a SIMD carry
 		uint32 p1,p2,p3;
 		int poff[RADIX>>2];
 		int p0123[4];	// Needed by the rotated-residue carry injection in the main carry loop
