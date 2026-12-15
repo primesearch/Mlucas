@@ -2676,6 +2676,7 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 				if(!gm_time)	// If UTC not available for some reason, just substitute the local time:
 					gm_time = localtime(&calendar_time);
 				strftime(timebuffer,SIZE,"%Y-%m-%d %H:%M:%S UTC",gm_time);
+			#if INCLUDE_GMP
 				generate_JSON_report(0,p,n,0ull,NULL,timebuffer, B1,B2,gcd_str,s2_partial, g_cstr);	// g_cstr holds JSONified output
 				snprintf(cbuf,sizeof(cbuf), "If using the manual results submission form at mersenne.org, paste the following JSON-formatted results line:\n%s\n",g_cstr);
 				mlucas_fprint(cbuf,0);
@@ -2683,6 +2684,9 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 				if(fp) {
 					fprintf(fp,"\n%s",g_cstr); fclose(fp); fp = 0x0;
 				}
+			#else
+				pm1_no_gmp_no_result(1);
+			#endif
 			}
 		}
 		// Huge-FFT runs on low-mem systems only allow Stage 1:
@@ -2826,6 +2830,7 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 				if(!gm_time)	// If UTC not available for some reason, just substitute the local time:
 					gm_time = localtime(&calendar_time);
 				strftime(timebuffer,SIZE,"%Y-%m-%d %H:%M:%S UTC",gm_time);
+			#if INCLUDE_GMP
 				generate_JSON_report(0,p,n,0ull,NULL,timebuffer, B1,B2,gcd_str,s2_partial, g_cstr);	// g_cstr holds JSONified output
 				snprintf(cbuf,sizeof(cbuf), "If using the manual results submission form at mersenne.org, paste the following JSON-formatted results line:\n%s\n",g_cstr);
 				mlucas_fprint(cbuf,0);
@@ -2833,6 +2838,9 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 				if(fp){
 					fprintf(fp,"\n%s",g_cstr); fclose(fp); fp = 0x0;
 				}
+			#else
+				pm1_no_gmp_no_result(2);
+			#endif
 			}
 		} else {
 			fprintf(stderr,"User specified low-mem run mode ... no stage 2.\n");
@@ -6622,6 +6630,22 @@ If p == 0 (this requires vec2 != 0x0):
 	A nonzero return value indicates a nontrivial GCD.
 The decimal value of the GCD is returned in gcd_str, presumed to be dimensioned >= 1024 chars:
 */
+#if !INCLUDE_GMP
+/* Without GMP, gcd() is a stub that finds nothing, so a p-1 run's "no factor" was never checked. Write no result
+for it: a JSON "NF" line in the results file would be ready to submit as if it had been. The stage 1 residue is
+kept in the [p|f][expo].s1 savefile (see the savefile handling after the end-of-test code in ernstMain), so the
+final check can be done from it on a system with GMP. */
+void pm1_no_gmp_no_result(uint32 stage)
+{
+	char s1file[STR_MAX_LEN+4];	// Room for the ".s1"
+	strcpy(s1file, RESTARTFILE);
+	s1file[0] = ((MODULUS_TYPE == MODULUS_TYPE_MERSENNE) ? 'p' : 'f');
+	strcat(s1file, ".s1");
+	snprintf(cbuf,sizeof(cbuf),"INFO: p-1 stage %u done, but this build has no GMP (built with no_gmp), so nothing checked the result for a factor. No result is written to %s. The stage 1 residue is kept in the savefile %s.\n", stage, OFILE, s1file);
+	mlucas_fprint(cbuf,1);
+}
+#endif
+
 uint32 gcd(uint32 stage, uint64 p, uint64 *vec1, uint64 *vec2, uint32 nlimb, char *const gcd_str) {
 #if !INCLUDE_GMP
 	#warning INCLUDE_GMP defined == 0 at compile time ... No GCDs will be done on p-1 outputs.
