@@ -2875,6 +2875,12 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 		if(!s2_continuation) {
 			strcpy(g_cstr, RESTARTFILE); strcat(g_cstr, ".s1");	// g_cstr = [p|f][expo].s1
 		}
+	#if !INCLUDE_GMP
+		else {	// A stage 2 continuation starts from the .s1 savefile and leaves it in place
+			snprintf(cbuf,sizeof(cbuf),"INFO: The p-1 stage 1 residue is still in the savefile %s.s1 this stage 2 continuation started from, so the GCD can be done on a system with GMP.\n",RESTARTFILE);
+			mlucas_fprint(cbuf,1);
+		}
+	#endif
 	} else if(TEST_TYPE == TEST_TYPE_PRIMALITY || TEST_TYPE == TEST_TYPE_PRP) {
 		strcpy(g_cstr, RESTARTFILE); g_cstr[0] = 'q';		// g_cstr = q[expo]
 	}
@@ -2887,6 +2893,12 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 					snprintf(cbuf,sizeof(cbuf),"ERROR: unable to rename the p-1 stage 1 savefile %s ==> %s ... any ensuing LL/PRP test will overwrite.\n",RESTARTFILE,g_cstr);
 					mlucas_fprint(cbuf,1);
 				}
+			#if !INCLUDE_GMP
+				else {	// See pm1_no_gmp_no_result(): no GCD was done, so say where the residue for one is kept
+					snprintf(cbuf,sizeof(cbuf),"INFO: The p-1 stage 1 residue is kept in the savefile %s, so the GCD can be done on a system with GMP.\n",g_cstr);
+					mlucas_fprint(cbuf,1);
+				}
+			#endif
 			} else if(TEST_TYPE == TEST_TYPE_PRIMALITY || TEST_TYPE == TEST_TYPE_PRP) {
 				// If primary was missing/corrupt, i.e. we're on the secondary, rename secondary to primary-name
 				if(RESTARTFILE[0] == 'q') {
@@ -6632,16 +6644,12 @@ The decimal value of the GCD is returned in gcd_str, presumed to be dimensioned 
 */
 #if !INCLUDE_GMP
 /* Without GMP, gcd() is a stub that finds nothing, so a p-1 run's "no factor" was never checked. Write no result
-for it: a JSON "NF" line in the results file would be ready to submit as if it had been. The stage 1 residue is
-kept in the [p|f][expo].s1 savefile (see the savefile handling after the end-of-test code in ernstMain), so the
-final check can be done from it on a system with GMP. */
+for it: a JSON "NF" line in the results file would be ready to submit as if it had been. Which savefile keeps the
+stage 1 residue, for the check to be done on a system with GMP, is reported by the end-of-test savefile handling
+in ernstMain, once it is known. */
 void pm1_no_gmp_no_result(uint32 stage)
 {
-	char s1file[STR_MAX_LEN+4];	// Room for the ".s1"
-	strcpy(s1file, RESTARTFILE);
-	s1file[0] = ((MODULUS_TYPE == MODULUS_TYPE_MERSENNE) ? 'p' : 'f');
-	strcat(s1file, ".s1");
-	snprintf(cbuf,sizeof(cbuf),"INFO: p-1 stage %u done, but this build has no GMP (built with no_gmp), so nothing checked the result for a factor. No result is written to %s. The stage 1 residue is kept in the savefile %s.\n", stage, OFILE, s1file);
+	snprintf(cbuf,sizeof(cbuf),"INFO: p-1 stage %u done, but this build has no GMP (built with no_gmp), so nothing checked the result for a factor. No result is written to %s.\n", stage, OFILE);
 	mlucas_fprint(cbuf,1);
 }
 #endif
