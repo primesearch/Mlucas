@@ -219,7 +219,7 @@ int radix56_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[],
   #endif
   #if !defined(MULTITHREAD) && defined(USE_SSE2)
 	const int *inc_arr;
-	const int incr_long[] = {14}, incr_med[] = {7,7}, incr_short[] = {3,4,3,4};
+	const int incr_long[] = {7,7}, incr_med[] = {7,7}, incr_short[] = {3,4,3,4};
   // Have no specialized HIACC carry macro in USE_AVX512 and ARMv8 SIMD, use nonzero incr-value to differenetiate vs AVX/AVX2:
    #if defined(USE_AVX512) || defined(USE_ARM_V8_SIMD)
 	const int incr_hiacc[] = {2,3,2,2,3,2};	// Don't actually use the elements in AVX-512 mode; values are for ARMv8
@@ -2509,7 +2509,7 @@ void radix56_dit_pass1(double a[], int n)
 	  #endif
 	  #ifdef USE_SSE2
 		const int *inc_arr;
-		const int incr_long[] = {14}, incr_med[] = {7,7}, incr_short[] = {3,4,3,4};
+		const int incr_long[] = {7,7}, incr_med[] = {7,7}, incr_short[] = {3,4,3,4};
 	  // Have no specialized HIACC carry macro in USE_AVX512 and ARMv8 SIMD, use nonzero incr-value to differenetiate vs AVX/AVX2:
 	   #if defined(USE_AVX512) || defined(USE_ARM_V8_SIMD)
 		const int incr_hiacc[] = {2,3,2,2,3,2};	// Don't actually use the elements in AVX-512 mode; values are for ARMv8
