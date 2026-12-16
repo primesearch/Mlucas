@@ -823,20 +823,27 @@ me at: heber.tomer@gmail.com
 	}
 
 
+/* Keeps one pool per thread count, and never frees one. Each radix*_ditN_cy_dif1 routine stores the pointer it
+gets here in a static and goes on using it on later calls, so a pool must outlive any change of size: freeing it
+when a later caller asks for a different number of threads (as this function used to) leaves every earlier caller
+with a dangling pointer, which the next call through it then uses. A run asks for only a few distinct sizes. */
+#define MAX_CARRY_POOLS	32
 struct threadpool* carry_threadpool_get(int num_threads, int num_cores)
 {
-	static struct threadpool *pool = 0x0;
-	static int pool_threads = 0;
-	if (pool != 0x0 && pool_threads != num_threads) {
-		threadpool_free(pool);
-		pool = 0x0;
+	static struct threadpool *pools[MAX_CARRY_POOLS];
+	static int pool_threads[MAX_CARRY_POOLS], npools = 0;
+	int i;
+	for (i = 0; i < npools; i++) {
+		if (pool_threads[i] == num_threads)
+			return pools[i];
 	}
-	if (pool == 0x0) {
-		thread_control_t no_hooks = {0,0,0};	/* copied by threadpool_init, so a local is fine */
-		pool = threadpool_init(num_threads, num_cores, num_threads, &no_hooks);
-		pool_threads = num_threads;
-	}
-	return pool;
+	ASSERT(npools < MAX_CARRY_POOLS, "carry_threadpool_get: too many distinct carry-threadpool sizes!");
+	thread_control_t no_hooks = {0,0,0};	/* copied by threadpool_init, so a local is fine */
+	pools[npools] = threadpool_init(num_threads, num_cores, num_threads, &no_hooks);
+	if (pools[npools] == 0x0)
+		return 0x0;
+	pool_threads[npools] = num_threads;
+	return pools[npools++];
 }
 
 #endif	// ifdef MULTITHREAD ?
