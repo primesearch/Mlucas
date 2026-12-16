@@ -60,6 +60,11 @@ for ((n = 0; n < 16; ++n)); do
 		if [[ $k -eq 15 && $n -gt 5 ]]; then
 			# k = 63 is mostly supported for F24 (1008K) and above.
 			FFTS[63 * m >> 2]=$f
+			if [[ $n -lt 13 ]]; then
+				# k = 31 (992K, 1984K, ...) is supported from F24 (992K) to F30 (63488K), and is the
+				# only family that uses leading radix 992.
+				FFTS[31 * m >> 1]=$f
+			fi
 		fi
 	done
 done
