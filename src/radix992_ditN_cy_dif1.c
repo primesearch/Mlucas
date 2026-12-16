@@ -1151,7 +1151,7 @@ int radix992_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[]
 			plo[l] += ( (plo[l] >> DAT_BITS) << PAD_BITS );
 			phi[l] += ( (phi[l] >> DAT_BITS) << PAD_BITS );
 			phi[31+l] = phi[l];	// Needed for the DIT cperm, which needs just a doubled version of phi[0-30]
-			dif_p20_cperms[31-l] = dif_p20_cperms[62-l] = phi[l];	// p3c0,3a0,...,020; init in reverse order since init of needed phi elts run forward in same loop
+			if(l) dif_p20_cperms[31-l] = dif_p20_cperms[62-l] = phi[l];	// p3c0,3a0,...,020; init in reverse order since init of needed phi elts run forward in same loop. Skip l = 0: [62-0] is one past the end, and [0],[31] are set below
 		}	plo[l] = l*NDIVR;	plo[l] += ( (plo[l] >> DAT_BITS) << PAD_BITS );	// Need 1 more plo term than phi
 		dif_p20_cperms[0] = dif_p20_cperms[31] = 0;	// Handle the leading 0 and its copy separately
 	#endif
@@ -2105,7 +2105,7 @@ void radix992_dif_pass1(double a[], int n)
 			plo[l] = l*NDIVR; phi[l] = plo[l]<<5;
 			plo[l] += ( (plo[l] >> DAT_BITS) << PAD_BITS );
 			phi[l] += ( (phi[l] >> DAT_BITS) << PAD_BITS );
-			dif_p20_cperms[31-l] = dif_p20_cperms[62-l] = phi[l];	// p3c0,3a0,...,020; init in reverse order since init of needed phi elts run forward in same loop
+			if(l) dif_p20_cperms[31-l] = dif_p20_cperms[62-l] = phi[l];	// p3c0,3a0,...,020; init in reverse order since init of needed phi elts run forward in same loop. Skip l = 0: [62-0] is one past the end, and [0],[31] are set below
 		}	plo[l] = l*NDIVR;	plo[l] += ( (plo[l] >> DAT_BITS) << PAD_BITS );	// Need 1 more plo term than phi
 		dif_p20_cperms[0] = dif_p20_cperms[31] = 0;	// Handle the leading 0 and its copy separately
 	#else
@@ -3053,7 +3053,7 @@ void radix992_dit_pass1(double a[], int n)
 			plo[l] += ( (plo[l] >> DAT_BITS) << PAD_BITS );
 			phi[l] += ( (phi[l] >> DAT_BITS) << PAD_BITS );
 			phi[31+l] = phi[l];	// Needed for the DIT cperm, which needs just a doubled version of phi[0-30]
-			dif_p20_cperms[31-l] = dif_p20_cperms[62-l] = phi[l];	// p3c0,3a0,...,020; init in reverse order since init of needed phi elts run forward in same loop
+			if(l) dif_p20_cperms[31-l] = dif_p20_cperms[62-l] = phi[l];	// p3c0,3a0,...,020; init in reverse order since init of needed phi elts run forward in same loop. Skip l = 0: [62-0] is one past the end, and [0],[31] are set below
 		}	plo[l] = l*NDIVR;	plo[l] += ( (plo[l] >> DAT_BITS) << PAD_BITS );	// Need 1 more plo term than phi
 		dif_p20_cperms[0] = dif_p20_cperms[31] = 0;	// Handle the leading 0 and its copy separately
 
