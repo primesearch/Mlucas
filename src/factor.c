@@ -2271,7 +2271,7 @@ candidate factors that survive sieving.	*/
 	those 2 faster threads will get assigned the pass 4 and 5 work, and since 5 == 1 (mod NTHREADS), that
 	thread's memory footprint will overlap that of the not-yet-complete pass 1 thread's.
 	*/
-	uint32 wave, wave_max = ceil( (double)npass/NTHREADS );
+	uint32 pincr, wave, wave_max = ceil( (double)npass/NTHREADS );
 	fprintf(stderr,"INFO: Doing %u threadpool-waves of %u pool threads each:\n",wave_max,NTHREADS);
 	for(wave = 0; wave < wave_max; wave++)
 	{
@@ -2302,7 +2302,10 @@ candidate factors that survive sieving.	*/
 			(assume this could be as large as 64 bits), then use it to set initial q for this pass:
 			*/
 			ASSERT((double)interval_lo*(len << TF_CLSHIFT) < TWO64FLOAT, "(double)interval_lo*len < TWO64FLOAT");
-			k = (uint64)incr[pass] + interval_lo*(len << TF_CLSHIFT);
+			// A no-op task of a partial last wave has pass > passmax, which can be past the end of incr[TF_PASSES].
+			// Such a task does no work, so give it pass 0's incr[] rather than read out of bounds:
+			pincr = incr[pass <= passmax ? pass : 0];
+			k = (uint64)pincr + interval_lo*(len << TF_CLSHIFT);
 		//	fprintf(stderr," [*** Init pass %u data: k0 = %" PRIu64 ", word0 = %16" PRIX64 "\n",pass,k,bit_map[0]);
 			struct fac_thread_data_t* targ = tdat + thr_id;
 			targ->count = &count;
@@ -2337,7 +2340,7 @@ candidate factors that survive sieving.	*/
 			targ->ndeep = &ndeep;
 			targ->countmask = countmask;
 			targ->CMASKBITS = CMASKBITS;
-			targ->incr = incr[pass];
+			targ->incr = pincr;
 			targ->kstart = k;
 			targ->bit_map  = bit_map  + m * thr_id;
 			targ->bit_map2 = bit_map2 + m * thr_id;
