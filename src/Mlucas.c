@@ -4572,11 +4572,13 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 	// the residues are actually verified against the tabulated values.
 	// A Fermat residue does not depend on the FFT length, so for Fermat numbers matching the index is enough:
 	// copy that entry's reference residues into the user slot, which keeps the user's FFT length. The table
-	// only has residues for 100, 1000 and 10000 iterations, so any other -iters count is left unchecked:
+	// only has Pepin-test residues for 100, 1000 and 10000 iterations, so any other -iters count (with no -iters,
+	// the default set below, before the timing-test loop) and any other test type are left unchecked:
 	if(selfTest && userSetExponent) {
 		if(modType == MODULUS_TYPE_FERMAT) {
+			j = iters ? iters : (NTHREADS > 4 ? 1000 : 100);	// Same default as at the top of the timing-test loop
 			for(i = 0; i < numFerm; i++) {
-				if(FermVec[i].Fidx == FermVec[numFerm].Fidx && (iters == 100 || iters == 1000 || iters == 10000)) {
+				if(FermVec[i].Fidx == FermVec[numFerm].Fidx && testType == TEST_TYPE_PRIMALITY && (j == 100 || j == 1000 || j == 10000)) {
 					memcpy(FermVec[numFerm].res_t, FermVec[i].res_t, sizeof(FermVec[i].res_t));
 					userSetExponent = 0; break;
 				}
