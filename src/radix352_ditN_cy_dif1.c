@@ -484,6 +484,10 @@ ATTR_NO_ASAN int radix352_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits,
 			fprintf(stderr,"WARN: CY_THREADS = %d exceeds number of cores = %d\n", CY_THREADS, MAX_THREADS);
 		}
 		if(!(MODULUS_TYPE == MODULUS_TYPE_MERSENNE && CY_UNEQUAL_OK)) {
+		// Equal-span carry partition: CY_THREADS must divide NDIVR and n_div_nwt. At a large leading radix that can
+		// cap it below NTHREADS (radix 992 at 992K has n_div_nwt = 4), so use fewer carry threads there
+		// rather than rejecting the radix set, which skips the whole length when it has no other radix set:
+		while(CY_THREADS > 1 && (NDIVR%CY_THREADS != 0 || n_div_nwt%CY_THREADS != 0)) CY_THREADS >>= 1;
 		if(!isPow2(CY_THREADS))		{ WARN(HERE, "CY_THREADS not a power of 2!", "", 1); return(ERR_ASSERT); }
 		if(CY_THREADS > 1)
 		{
