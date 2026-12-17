@@ -138,6 +138,7 @@ jobs:
         for mode in "${MODES[@]}"; do
             cd "../obj_${mode}"
             for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
             for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
             if [[ $HOSTTYPE != aarch64 ]]; then
                 bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
@@ -515,6 +516,7 @@ jobs:
         done
         cd obj
         for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
         for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
         if [[ $HOSTTYPE == aarch64 ]]; then
             cd ../obj_NOSIMD
@@ -736,6 +738,7 @@ jobs:
         done
         cd obj
         for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
         for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
         if [[ $HOSTTYPE == aarch64 ]]; then
             cd ../obj_nosimd
@@ -963,6 +966,7 @@ jobs:
         for mode in "${MODES[@]}"; do
             cd "../obj_${mode}"
             for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log
             for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
             if [[ $HOSTTYPE != arm64 ]]; then
                 bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
@@ -1131,6 +1135,7 @@ jobs:
         # Ladder stops at 's', as in the TSan jobs: in this NOSIMD build '-s m' took about 45 of the job's
         # 95 minutes, and the Linux and Windows ASan jobs run it in their SIMD builds.
         for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log
         for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
         for word in '' {{1..4},n}word; do
@@ -1311,6 +1316,7 @@ jobs:
         for mode in $MODES; do
             cd "../obj_${mode}"
             for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log
             for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
             if [ "${{ matrix.arch }}" != aarch64 ]; then
                 bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
@@ -1437,6 +1443,7 @@ jobs:
         for mode in "${MODES[@]}"; do
             cd "../obj_${mode}"
             for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
+            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log
             for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
             if [[ "${{ matrix.os }}" != *-arm ]]; then
                 bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))"
@@ -1503,6 +1510,7 @@ jobs:
         done
         cd obj
         for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
+        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log
         for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))"
         for word in '' {{1..4},n}word; do
