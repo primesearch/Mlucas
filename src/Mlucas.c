@@ -3609,8 +3609,9 @@ HERE IS THE PROCEDURE FOR ADDING A BEW ENTRY TO THE EXPONENT/RESIDUE TABLE BELOW
 1. Increment the num**** entry above corr. to the self-test subset which is being augmented; also ++numTest;
 
 2. Go to get_fft_radices.c and use the PARI code in the commentary immediately below given_N_get_maxP()
-	to determine maxP for the new runlength. If the runlength's odd part has a factor 7 or 11, multiply that maxP by 0.97:
-	the table is shared by all builds, and SSE2/AVX builds cap those lengths at 97% (see given_N_get_maxP());
+	to determine maxP for the new runlength, with Bmant = 53 and AsympConst = 0.6 (the table is shared by all builds, so it
+	needs the smallest maxP of any build, a non-FMA one). If the runlength's odd part has a factor 7 or 11, also multiply
+	that maxP by 0.97, since SSE2/AVX builds cap those lengths at 97% (see given_N_get_maxP());
 
 3. Use PARI isprime() to find the largest prime <= maxP;
 

@@ -2756,8 +2756,9 @@ uint64 given_N_get_maxP(uint32 N)
 		return(Wbits*N); \
 	}
 Ex: maxp(2240<<10, 0.4) = 43235170
-(Neither this nor the bc version below applies the SSE2/AVX 97% cap above: for an N whose odd part has a factor 7 or 11,
-multiply the result by 0.97 to get those builds' maxP, which is also the bound for a self-test table entry at that N.)
+(For a self-test table entry use Bmant = 53 and AsympConst = 0.6, not the FMA value 0.4 in this example: the table is
+shared by all builds, so its bound is the smallest maxP of any build, a non-FMA one. Neither this nor the bc version below
+applies the SSE2/AVX 97% cap above, so for an N whose odd part has a factor 7 or 11, also multiply the result by 0.97.)
 
 And here a *nix bc function (invoke bc in floating-point mode, as 'bc -l'):
 	define maxp(bmant, n, asympconst) {
