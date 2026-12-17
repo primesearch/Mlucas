@@ -3609,7 +3609,8 @@ HERE IS THE PROCEDURE FOR ADDING A BEW ENTRY TO THE EXPONENT/RESIDUE TABLE BELOW
 1. Increment the num**** entry above corr. to the self-test subset which is being augmented; also ++numTest;
 
 2. Go to get_fft_radices.c and use the PARI code in the commentary immediately below given_N_get_maxP()
-	to determine maxP for the new runlength;
+	to determine maxP for the new runlength. If the runlength's odd part has a factor 7 or 11, multiply that maxP by 0.97:
+	the table is shared by all builds, and SSE2/AVX builds cap those lengths at 97% (see given_N_get_maxP());
 
 3. Use PARI isprime() to find the largest prime <= maxP;
 
@@ -3945,6 +3946,7 @@ N = [some starting power of 2, e.g. 128M --> m = 2^27]
 currMult = 8; // <-- cycle through the supported FFT lengths starting with m
 N *= currMult/(currMult-1); N/1024	// <-- Get Kdoubles form of N
 ln_N=log(1.0*N);lnln_N=log(ln_N);l2_N=ln2inv*ln_N;lnl2_N=log(l2_N);l2l2_N=ln2inv*lnl2_N;lnlnln_N=log(lnln_N);l2lnln_N=ln2inv*lnlnln_N;Wbits=0.5*(Bmant-AsympConst-0.5*(l2_N+l2l2_N)-1.5*(l2lnln_N));maxExp2=Wbits*N;i=round(maxExp2-0.5)
+[If N's odd part has a factor 7 or 11, use maxExp2*0.97 instead: the SSE2/AVX cap in given_N_get_maxP()]
 [Now increment i if even, then iterate until TRUE:]
 i-=2;isprime(i)
 */
