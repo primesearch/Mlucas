@@ -1919,7 +1919,7 @@ if(~pshift != p+78) {
 	}
 
 	/*** 4-trial-factor version ***/
-	uint64 twopmodq78_3WORD_DOUBLE_q4(uint64 p, uint64 k0, uint64 k1, uint64 k2, uint64 k3
+	ATTR_NO_TSAN uint64 twopmodq78_3WORD_DOUBLE_q4(uint64 p, uint64 k0, uint64 k1, uint64 k2, uint64 k3
 			, int init_sse2, int thr_id
 	)
 	{
@@ -3343,7 +3343,7 @@ if(~pshift != p+78) {
 			// Set = 0 here to enable hybrid (SSE2-mode only)
 
 		// AVX/8-input analog of twopmodq78_3WORD_DOUBLE_q4 :
-		uint64 twopmodq78_3WORD_DOUBLE_q8(uint64 p, uint64 k[], int init_sse2, int thr_id)
+		ATTR_NO_TSAN uint64 twopmodq78_3WORD_DOUBLE_q8(uint64 p, uint64 k[], int init_sse2, int thr_id)
 		{
 			const char func[] = "twopmodq78_3WORD_DOUBLE_q8 [AVX]";
 			 int32 j;	/* This needs to be signed because of the LR binary exponentiation. */
@@ -4863,7 +4863,7 @@ if(~pshift != p+78) {
 	  #ifdef USE_AVX	// Nov 2013: Now that have prototyped 2-TF-input/4-SSE-register modmul macro,
 						// use 8-input all-float SSE2 code as basis for 16-input AVX and AVX2 modpow mode:
 
-		uint64 twopmodq78_3WORD_DOUBLE_q16(uint64 p, uint64 k[], int init_sse2, int thr_id)
+		ATTR_NO_TSAN uint64 twopmodq78_3WORD_DOUBLE_q16(uint64 p, uint64 k[], int init_sse2, int thr_id)
 		{
 		#if FAC_DEBUG
 			int dbg  = (init_sse2 == FALSE) && (p==17715697 && k[0] == 67885719840ull);	// == not =; guard k[] deref against init-mode calls
