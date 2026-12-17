@@ -3579,12 +3579,12 @@ uint32 Suyama_CF_PRP(uint64 p, uint64 *Res64, uint32 nfac, double a[], double b[
 /* Number of FFT lengths in the various subranges of the full self-test suite: */
 #define numTeensy			15	// v21: added 'Teensy', moved 8 smallest 'Tiny' into it,
 #define numTiny 			32	// changed counts from [-,32,32,16,24,16,9,0,0] to [15,32,24,20,20,16,9,0,0]
-#define numSmall			28	// v21: +2 for the odd-31 lengths 992K and 1984K, the only ones using leading radix 992; +2: 1008K, 2016K
-#define numMedium			27	// +3: 4032K, 8064K, 16128K
-#define numLarge			18	// +2: 32256K, 64512K
-#define numHuge				18	// +2: 129024K, 258048K
+#define numSmall			27	// v21: +2 for the odd-31 lengths 992K and 1984K, the only ones using leading radix 992; +1: 1008K
+#define numMedium			27	// +3: 2016K, 4032K, 8064K
+#define numLarge			18	// +2: 16128K, 32256K
+#define numHuge				18	// +2: 64512K, 129024K
 /* Adding larger FFT lengths to test vectors requires supporting changes to Mdata.h:MAX_FFT_LENGTH_IN_K and get_fft_radices.c */
-#define numEgregious		10	// +1: 516096K
+#define numEgregious		11	// +2: 258048K, 516096K
 #define numBrobdingnagian	 0
 #define numGodzillian		 0
 #if(numTeensy + numTiny + numSmall + numMedium + numLarge + numHuge + numEgregious + numBrobdingnagian + numGodzillian != numTest)
