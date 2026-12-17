@@ -4034,7 +4034,7 @@ int 	main(int argc, char *argv[])
 	int		radix_set, radix_best, nradix_set_succeed;
 
 	uint32 mvec_res_t_idx = 0;	/* Lookup index into the res_triplet table */
-	int have_ref = FALSE;		/* Is there a reference residue for this iteration count? */
+	bool have_ref = FALSE;		/* Is there a reference residue for this iteration count? */
 	uint32 new_data;
 	struct res_triplet new_res = {0ull,0ull,0ull};
 	struct testMers*MvecPtr = MersVec;	// Set this to point at either MersVec (the default) or MvecPRP, depending on test type
