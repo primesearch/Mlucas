@@ -52,7 +52,8 @@ jobs:
     - name: Install
       run: |
         sudo apt-get update -y
-        sudo apt-get install -y libhwloc-dev
+        # gdb: tests/relaunch-check.sh stops runs at chosen points with it.
+        sudo apt-get install -y libhwloc-dev gdb
     - name: Before script
       run: |
         $CC --version
@@ -116,6 +117,13 @@ jobs:
             # and costs slightly less than 127 did (726k trial divides vs 1.66M).
             (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
         done
+    - name: Kill-and-relaunch tests
+      run: |
+        set -x -o pipefail
+        # Stops runs under gdb at points where a signal or kill used to lose, duplicate or wrongly report
+        # a result, then relaunches them. Writes its own 4K mlucas.cfg. Skips itself on non-x86-64 runners.
+        RELAUNCH_TEST_CPU="0:$(( $(nproc --all) - 1 ))" RELAUNCH_TEST_DIR="$PWD/obj/relaunch-tests" \
+            time bash tests/relaunch-check.sh obj/Mlucas |& tee -a obj/test.log
     - name: Test
       run: |
         set -x -o pipefail
