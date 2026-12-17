@@ -162,7 +162,7 @@ By default `makemake.sh` auto-detects the highest SIMD mode your build host supp
 
 Each explicit SIMD mode gets its own object directory (the binary itself is still just named `Mlucas`), e.g. `bash makemake.sh avx2` builds `obj_avx2/Mlucas`; letting the script auto-detect (a plain `bash makemake.sh`) builds `obj/Mlucas`. This lets you keep binaries for multiple SIMD modes side by side without them overwriting each other.
 
-To build with Clang or another GCC-compatible compiler instead of the default GCC, run `export CC=<compiler>` (e.g. `export CC=clang`) before invoking `makemake.sh`. To switch compilers on an already-built tree, run `make clean` inside that build's object directory (`obj`, `obj_avx2`, etc.), then `CC=<compiler> make -j <N>` there, where `<N>` is your CPU count (`nproc` on Linux, `sysctl -n hw.ncpu` on macOS).
+To build with Clang or another GCC-compatible compiler instead of the default GCC, run `export CC=<compiler>` (e.g. `export CC=clang`) before invoking `makemake.sh`. To switch compilers on an already-built tree, run `make clean` inside that build's object directory (`obj`, `obj_avx2`, etc.), then `CC=<compiler> make -j <N>` there, where `<N>` is your CPU count (`nproc` on Linux, `sysctl -n hw.ncpu` on macOS). In an Mfactor build directory, name the Mfactor binary as the target, since a plain `make` builds `Mlucas`: e.g. `CC=clang make -j <N> Mfactor_2word` in `obj_mfac_2word_avx2`.
 
 To build with your own compiler flags instead of the default ones (`-Wall -Wextra -g -O3`, plus link-time optimization where it works), set `CFLAGS`, for example: `CFLAGS='-g -Og -fsanitize=address,undefined' bash makemake.sh`. The flags for the SIMD build mode are still added, so you only need to give the optimization and debug flags. `CPPFLAGS` and `LDFLAGS` are added to the defaults rather than replacing them.
 
@@ -216,6 +216,7 @@ Once `mlucas.cfg` exists, Mlucas reads it at startup to pick the best radix set 
 mkdir run0 run1
 ln -s ../obj/mlucas.cfg run0/
 ln -s ../obj/mlucas.cfg run1/
+# put each instance's assignments in run0/worktodo.txt and run1/worktodo.txt first (AutoPrimeNet can do this, see below)
 (cd run0 && nohup ../obj/Mlucas -maxalloc 50 -core 0:3 &)
 (cd run1 && nohup ../obj/Mlucas -maxalloc 50 -core 4:7 &)
 ```
@@ -228,7 +229,7 @@ Without hwloc, the correct `-cpu` ranges for hyperthreaded/SMT systems depend on
 
 ## Getting exponents from PrimeNet
 
-The recommended way to fetch and manage GIMPS assignments is [AutoPrimeNet](https://github.com/tdulcet/AutoPrimeNet), the actively-maintained successor to the `primenet.py` script that used to ship with Mlucas. Run it with `--setup` to be prompted for all the settings it needs; it then registers your machine, requests work of your preferred type, and writes/tops-up the `worktodo.txt` file in each run directory you point it at (`--dir`/`-D`, one per Mlucas instance), reading Mlucas's own progress/checkpoint files to know when to submit results and fetch more work. See its README for full usage (`--username`/`-u`, `--mlucas`/`-m` to select the Mlucas client, `--timeout`/`-t` for the polling interval, `-t 0` for a single-shot run).
+The recommended way to fetch and manage GIMPS assignments is [AutoPrimeNet](https://github.com/tdulcet/AutoPrimeNet), the actively-maintained successor to the `primenet.py` script that used to ship with Mlucas. Run it once with `--setup` to be prompted for all the settings it needs and register your machine; setup then exits, so start it again without `--setup` (with the same `--dir` options) and leave it running. It then requests work of your preferred type, and writes/tops-up the `worktodo.txt` file in each run directory you point it at (`--dir`/`-D`, one per Mlucas instance), reading Mlucas's own progress/checkpoint files to know when to submit results and fetch more work. See its README for full usage (`--username`/`-u`, `--mlucas`/`-m` to select the Mlucas client, `--timeout`/`-t` for the polling interval, `-t 0` for a single-shot run).
 
 <details>
 <summary>Managing assignments by hand instead (legacy, not recommended)</summary>
