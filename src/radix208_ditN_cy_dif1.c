@@ -195,13 +195,13 @@ const double cc1=  0.88545602565320989590,	/* Real part of exp(i*2*pi/13), the r
 	// But fixed-incr too restrictive here, so 'divide 13|26|52 into pieces' via increment-array whose elts sum to 13|26|52:
 	const int *incr,*inc_arr;
   #ifdef USE_AVX512	// Have no specialized HIACC carry macro in AVX-512 and ARMv8 SIMD, so these get an "goes to 11" in LOACC mode via an incr_hiacc[] array:
-	const int incr_long[] = {13}, incr_med[] = {6,7}, incr_short[] = {4,5,4}, incr_hiacc[] = {3,2,3,2,3};
+	const int incr_long[] = {6,7}, incr_med[] = {6,7}, incr_short[] = {4,5,4}, incr_hiacc[] = {3,2,3,2,3};
   #elif defined(USE_AVX)
-	const int incr_long[] = {13,13}, incr_med[] = {9,8,9}, incr_short[] = {4,5,4,4,5,4}, incr_hiacc[] = {0};
+	const int incr_long[] = {7,6,7,6}, incr_med[] = {7,6,7,6}, incr_short[] = {4,5,4,4,5,4}, incr_hiacc[] = {0};
   #elif defined(USE_ARM_V8_SIMD)
-	const int incr_long[] = {13,13,13,13}, incr_med[] = {9,8,9,9,8,9}, incr_short[] = {4,5,4,4,5,4,4,5,4,4,5,4}, incr_hiacc[] = {3,2,3,2,3,3,2,3,2,3,3,2,3,2,3,3,2,3,2,3};
+	const int incr_long[] = {7,6,7,6,7,6,7,6}, incr_med[] = {7,6,7,6,7,6,7,6}, incr_short[] = {4,5,4,4,5,4,4,5,4,4,5,4}, incr_hiacc[] = {3,2,3,2,3,3,2,3,2,3,3,2,3,2,3,3,2,3,2,3};
   #else
-	const int incr_long[] = {13,13,13,13}, incr_med[] = {9,8,9,9,8,9}, incr_short[] = {4,5,4,4,5,4,4,5,4,4,5,4}, incr_hiacc[] = {0};
+	const int incr_long[] = {7,6,7,6,7,6,7,6}, incr_med[] = {7,6,7,6,7,6,7,6}, incr_short[] = {4,5,4,4,5,4,4,5,4,4,5,4}, incr_hiacc[] = {0};
   #endif
 	// Allows cy-macro error data to be used to fiddle incr on the fly to a smaller, safer value if necessary
 	if(USE_SHORT_CY_CHAIN == 0)
@@ -2003,13 +2003,13 @@ void radix208_dit_pass1(double a[], int n)
 		// But fixed-incr too restrictive here, so 'divide 13|26|52 into pieces' via increment-array whose elts sum to 13|26|52:
 		const int *incr,*inc_arr;
 	  #ifdef USE_AVX512	// Have no specialized HIACC carry macro in AVX-512 and ARMv8 SIMD, so these get an "goes to 11" in LOACC mode via an incr_hiacc[] array:
-		const int incr_long[] = {13}, incr_med[] = {6,7}, incr_short[] = {4,5,4}, incr_hiacc[] = {3,2,3,2,3};
+		const int incr_long[] = {6,7}, incr_med[] = {6,7}, incr_short[] = {4,5,4}, incr_hiacc[] = {3,2,3,2,3};
 	  #elif defined(USE_AVX)
-		const int incr_long[] = {13,13}, incr_med[] = {9,8,9}, incr_short[] = {4,5,4,4,5,4}, incr_hiacc[] = {0};
+		const int incr_long[] = {7,6,7,6}, incr_med[] = {7,6,7,6}, incr_short[] = {4,5,4,4,5,4}, incr_hiacc[] = {0};
 	  #elif defined(USE_ARM_V8_SIMD)
-		const int incr_long[] = {13,13,13,13}, incr_med[] = {9,8,9,9,8,9}, incr_short[] = {4,5,4,4,5,4,4,5,4,4,5,4}, incr_hiacc[] = {3,2,3,2,3,3,2,3,2,3,3,2,3,2,3,3,2,3,2,3};
+		const int incr_long[] = {7,6,7,6,7,6,7,6}, incr_med[] = {7,6,7,6,7,6,7,6}, incr_short[] = {4,5,4,4,5,4,4,5,4,4,5,4}, incr_hiacc[] = {3,2,3,2,3,3,2,3,2,3,3,2,3,2,3,3,2,3,2,3};
 	  #else
-		const int incr_long[] = {13,13,13,13}, incr_med[] = {9,8,9,9,8,9}, incr_short[] = {4,5,4,4,5,4,4,5,4,4,5,4}, incr_hiacc[] = {0};
+		const int incr_long[] = {7,6,7,6,7,6,7,6}, incr_med[] = {7,6,7,6,7,6,7,6}, incr_short[] = {4,5,4,4,5,4,4,5,4,4,5,4}, incr_hiacc[] = {0};
 	  #endif
 		// Allows cy-macro error data to be used to fiddle incr on the fly to a smaller, safer value if necessary
 		if(USE_SHORT_CY_CHAIN == 0)
