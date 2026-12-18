@@ -4057,6 +4057,10 @@ static uint64 parse_uint64_arg(const char *flag, const char *arg, uint64 max)
 {
 	char *end;
 	uint64 val;
+	if(!arg) {	// The flag was the last argument: argv[] ends with a NULL
+		fprintf(stderr,"ERROR: %s requires a value\n", flag);
+		exit(EXIT_FAILURE);
+	}
 	errno = 0;
 	val = strtoull(arg, &end, 10);
 	if(!isdigit((unsigned char)arg[0]) || *end != '\0' || errno == ERANGE || val > max) {
@@ -4363,15 +4367,15 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 		}
 		else if(STREQ(stFlag, "-b2")) {
 			snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
-			// Allow Stage 2 bounds to be > 2^32:
-			B2 = parse_uint64_arg("-b2", argv[nargs-1], 0xFFFFFFFFFFFFFFFFull);
+			// Allow Stage 2 bounds to be > 2^32, but < 2^63, so pm1_stage2()'s B2 + m*bigstep can't wrap:
+			B2 = parse_uint64_arg("-b2", argv[nargs-1], 0x7FFFFFFFFFFFFFFFull);
 			ASSERT(testType != TEST_TYPE_PRP, "b2-argument implies P-1 factoring; that and PRP-test types not simultaneously specifiable.");
 			testType = TEST_TYPE_PM1;
 		}
 		else if(STREQ(stFlag, "-b2_start")) {
 			snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
-			// Allow Stage 2 bounds to be > 2^32:
-			B2_start = parse_uint64_arg("-b2_start", argv[nargs-1], 0xFFFFFFFFFFFFFFFFull);
+			// Allow Stage 2 bounds to be > 2^32, but < 2^63 (as -b2):
+			B2_start = parse_uint64_arg("-b2_start", argv[nargs-1], 0x7FFFFFFFFFFFFFFFull);
 			ASSERT(testType != TEST_TYPE_PRP, "b2_start-argument implies P-1 factoring; that and PRP-test types not simultaneously specifiable.");
 			testType = TEST_TYPE_PM1;
 		}
@@ -5044,29 +5048,16 @@ uint64	parse_cmd_args_get_shift_value(void)
 	uint64	i64arg = -1ull;	// 0 is a valid value, so init = -1 (= 0xfff...fff in unsigned form)
 	char	stFlag[STR_MAX_LEN];
 	/******** command-line-argument processing while() loop: ********/
-	int i, nargs = 1;
+	int nargs = 1;
 	while(global_argv[nargs])
 	{
 		snprintf(stFlag, sizeof(stFlag), "%s", global_argv[nargs++]);
 		if(STREQ(stFlag, "-shift"))
 		{
 			snprintf(stFlag, sizeof(stFlag), "%s", global_argv[nargs++]);
-			/* Convert the shift argument to a uint64: */
-			i64arg = 0;
-			for(i = 0; i < sizeof(stFlag) && stFlag[i] != '\0'; i++) {
-				if(isdigit((unsigned char)stFlag[i])) {
-					i64arg = 10*i64arg + (stFlag[i]-CHAROFFSET);
-					/* Check for overflow: */
-					if(i64arg % (uint64)10 != (uint64)(stFlag[i]-CHAROFFSET))
-					{
-						snprintf(cbuf,sizeof(cbuf), "*** ERROR: -shift argument %s overflows uint64 field.\n", stFlag);
-						fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf);
-					}
-				} else {
-					snprintf(cbuf,sizeof(cbuf), "*** ERROR: Non-numeric character encountered in -shift argument %s.\n", stFlag);
-					fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf);
-				}
-			}
+			// Same parse and range as the main -shift handling, on the argv[] string rather than the bounded
+			// stFlag copy, so both read the same value:
+			i64arg = parse_uint64_arg("-shift", global_argv[nargs-1], 0xFFFFFFFFull);
 		}
 	}
 	return i64arg;
