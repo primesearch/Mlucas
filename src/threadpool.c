@@ -826,7 +826,10 @@ me at: heber.tomer@gmail.com
 /* Keeps one pool per thread count, and never frees one. Each radix*_ditN_cy_dif1 routine stores the pointer it
 gets here in a static and goes on using it on later calls, so a pool must outlive any change of size: freeing it
 when a later caller asks for a different number of threads (as this function used to) leaves every earlier caller
-with a dangling pointer, which the next call through it then uses. A run asks for only a few distinct sizes. */
+with a dangling pointer, which the next call through it then uses.
+Callers pass the run's thread count (NTHREADS), not the number of carry tasks they intend to dispatch, so in
+practice a run asks for a single size. The task count is independent of the pool size: more workers than tasks
+simply leaves some idle, and fewer makes the blocking enqueue wait. */
 #define MAX_CARRY_POOLS	32
 struct threadpool* carry_threadpool_get(int num_threads, int num_cores)
 {
