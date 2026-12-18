@@ -1170,7 +1170,7 @@ int fermat_mod_square(double a[], int arr_scratch[], int n, int ilo, int ihi, ui
 		// Threadpool-based dispatch:
 		ASSERT(MAX_THREADS == get_num_cores(), "MAX_THREADS not set or incorrectly set!");
 
-		if(radix0 % NTHREADS != 0) fprintf(stderr,"%s: radix0 not exactly divisible by NTHREADS - This will hurt performance.\n",func);
+		if(radix0 % NTHREADS != 0) fprintf(stderr,"%s: leading radix %d gives %d parallel work units, not a multiple of NTHREADS = %d - This will hurt performance.\n",func,radix0,radix0,NTHREADS);
 
 		pool_work_units = radix0;
 		// Free any threadpool left over from a prior runlength/radix-set before creating the new one,
