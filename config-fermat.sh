@@ -47,22 +47,26 @@ FFTS=([2]=15 [4]=16 [7]=17 [8]=17)
 # Then, from small up to egregiously large FFTs for F18 to F33.
 # The largest FFT reached is 512M, if MAX is set to 33.
 # Note that large FFTs require considerable runtime at 10000 iterations.
-for ((n = 0; n < 16; ++n)); do
-	m=$((1 << n))
-	f=$((18 + n))
-	for k in 15 16; do
-		if [[ $k -eq 15 && $n -lt 11 ]]; then
-			# k = 7 multiples (7K, 14K, ...) become unworkable after F28 (14M).
-			FFTS[14 * m]=$f
-		fi
-		# k = 15, 16 should both be supported up to at least F32.
-		FFTS[k * m]=$f
-		if [[ $k -eq 15 && $n -gt 5 ]]; then
-			# k = 63 is mostly supported for F24 (1008K) and above.
-			FFTS[63 * m >> 2]=$f
-		fi
-	done
+for ((m = 1, f = 18; f <= 33; m <<= 1, ++f)); do
+	if [[ $f -lt 29 ]]; then
+		# k = 7 multiples (7K, 14K, ...) become unworkable after F28 (14M).
+		FFTS[14 * m]=$f
+	else
+		FFTS[14 * m]=$((f - 1))
+	fi
+	# k = 15, 16 should both be supported up to at least F32.
+	FFTS[15 * m]=$f
+	FFTS[16 * m]=$f
+	if [[ $f -ge 24 && $f -le 30 ]]; then
+		# k = 31 multiples are supported from F24 (992K) to F30 (63488K).
+		FFTS[31 * m >> 1]=$f
+	fi
+	if [[ $f -ge 24 ]]; then
+		# k = 63 is mostly supported for F24 (1008K) and above.
+		FFTS[63 * m >> 2]=$f
+	fi
 done
+
 for fft in "${!FFTS[@]}"; do
 	f=${FFTS[fft]}
 	if [[ -n $MIN && $f -lt $MIN ]]; then
@@ -72,12 +76,7 @@ for fft in "${!FFTS[@]}"; do
 	fi
 	printf '\n\tTesting F%s (2^%s + 1),\tFFT length: %sK\n\n' "$f" $((1 << f)) "$fft"
 	args=("${ARGS[@]}")
-	# First we test the very fiddly F15 and then loop over F16 up to maximum
-	if [[ $f -eq 15 ]]; then
-		# shellcheck disable=SC2054 # '8,8,16' is one comma-separated Mlucas -radset argument, not three array elements
-		args+=(-radset 8,8,16)
-	fi
-	if [[ $f -le 17 || $f -ge 32 ]]; then
+	if [[ $f -ge 32 ]]; then
 		args+=(-shift 0)
 	fi
 	time "${MLUCAS[@]}" -f "$f" -fft "$fft" -iters "$ITERS" "${args[@]}" 2>&1 | tee -a config-fermat.log | grep -i 'error\|warn\|assert\|writing\|pmax_rec\|fft radices'

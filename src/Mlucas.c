@@ -3983,7 +3983,9 @@ struct testFerm{
 	struct res_triplet	res_t[3];	/* 100,1000 and 10000-iteration SH-residue triplets */
 };
 
-/* Array of 100-iteration reference values for Fermat self-tests. Only allow Fidx >= 14: */
+/* Array of 100-iteration reference values for Fermat self-tests. Only allow Fidx >= 14. A Fermat residue depends only
+on Fidx and the iteration count, not on the FFT length, so a run of F_m at any FFT length is checked against F_m's row
+here; the row's fftLength is just the default length that a self-test of F_m uses: */
 #define FermArrayIdxOffset		14	/* Amount to subtract from m to get the prestored residues for F_m */
 #define numFerm		20
 struct testFerm FermVec[numFerm+1] =
@@ -4558,11 +4560,17 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 	// self-test, so their residues were never verified at all (see #98/#123). If the user-specified
 	// exponent/index and FFT length match a reference-table entry, redirect the self-test to that entry so
 	// the residues are actually verified against the tabulated values.
+	// A Fermat residue does not depend on the FFT length, so for Fermat numbers matching the index is enough:
+	// copy that entry's reference residues into the user slot, which keeps the user's FFT length. The table
+	// only has Pepin-test residues for 100, 1000 and 10000 iterations, so any other -iters count (with no -iters,
+	// the default set below, before the timing-test loop) and any other test type are left unchecked:
 	if(selfTest && userSetExponent) {
 		if(modType == MODULUS_TYPE_FERMAT) {
+			j = iters ? iters : (NTHREADS > 4 ? 1000 : 100);	// Same default as at the top of the timing-test loop
 			for(i = 0; i < numFerm; i++) {
-				if(FermVec[i].Fidx == FermVec[numFerm].Fidx && FermVec[i].fftLength == FermVec[numFerm].fftLength) {
-					start = i; finish = i+1; userSetExponent = 0; break;
+				if(FermVec[i].Fidx == FermVec[numFerm].Fidx && testType == TEST_TYPE_PRIMALITY && (j == 100 || j == 1000 || j == 10000)) {
+					memcpy(FermVec[numFerm].res_t, FermVec[i].res_t, sizeof(FermVec[i].res_t));
+					userSetExponent = 0; break;
 				}
 			}
 		} else {
