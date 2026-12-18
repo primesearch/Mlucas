@@ -4048,6 +4048,23 @@ and related params as per the PrimeNet v5 API - Mlucas supports only a subset of
 		char    *comment;    // Comment line in worktodo.txt
 	}
 ***************************************************************************************/
+/* Parse the numeric value of command-line flag 'flag'. atoll() reads text that isn't a number as 0, stops
+silently at the first non-digit (so "-iters 1O0" gave 1) and wraps negative input to a huge value; a bad
+value is a user input error, so report it and exit cleanly instead. Accepts only a plain decimal integer
+in [0,max]: */
+static uint64 parse_uint64_arg(const char *flag, const char *arg, uint64 max)
+{
+	char *end;
+	uint64 val;
+	errno = 0;
+	val = strtoull(arg, &end, 10);
+	if(!isdigit((unsigned char)arg[0]) || *end != '\0' || errno == ERANGE || val > max) {
+		fprintf(stderr,"ERROR: %s argument = %s: must be an integer in [0,%" PRIu64 "]\n", flag, arg, max);
+		exit(EXIT_FAILURE);
+	}
+	return val;
+}
+
 int 	main(int argc, char *argv[])
 {
 	int		retVal=0;
@@ -4219,10 +4236,7 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 		else if(STREQ(stFlag, "-iters"))
 		{
 			snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
-			i64arg = atoll(stFlag);
-			// Must be < 2^32:
-			ASSERT(!(i64arg>>32), "#iters argument must be < 2^32 ... halting.");
-			iters = (uint32)i64arg;
+			iters = (uint32)parse_uint64_arg("-iters", stFlag, 0xFFFFFFFFull);
 		}
 
 		else if(STREQ(stFlag, "-fft") || STREQ(stFlag, "-fftlen"))
@@ -4334,34 +4348,29 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 		else if(STREQ(stFlag, "-shift"))
 		{
 			snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
-			i64arg = atoll(stFlag);
 			// Must be < 2^32, though store in a uint64 for later bignum-upgrades:
-			ASSERT(!(i64arg>>32), "shift argument must be < 2^32 ... halting.");
-			RES_SHIFT = i64arg;
+			RES_SHIFT = parse_uint64_arg("-shift", stFlag, 0xFFFFFFFFull);
 		}
 
 		// v20: Add p-1 support:
 		else if(STREQ(stFlag, "-b1"))
 		{
 			snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
-			i64arg = atoll(stFlag);
-			// Must be < 2^32:
-			ASSERT(!(i64arg>>32), "P-1 Stage 1 bound must be < 2^32 ... halting.");
-			B1 = (uint32)i64arg;
+			B1 = (uint32)parse_uint64_arg("-b1", stFlag, 0xFFFFFFFFull);
 			ASSERT(testType != TEST_TYPE_PRP, "b1-argument implies P-1 factoring; that and PRP-test types not simultaneously specifiable.");
 			testType = TEST_TYPE_PM1;
 		}
 		else if(STREQ(stFlag, "-b2")) {
 			snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
 			// Allow Stage 2 bounds to be > 2^32:
-			B2 = atoll(stFlag);
+			B2 = parse_uint64_arg("-b2", stFlag, 0xFFFFFFFFFFFFFFFFull);
 			ASSERT(testType != TEST_TYPE_PRP, "b2-argument implies P-1 factoring; that and PRP-test types not simultaneously specifiable.");
 			testType = TEST_TYPE_PM1;
 		}
 		else if(STREQ(stFlag, "-b2_start")) {
 			snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
 			// Allow Stage 2 bounds to be > 2^32:
-			B2_start = atoll(stFlag);
+			B2_start = parse_uint64_arg("-b2_start", stFlag, 0xFFFFFFFFFFFFFFFFull);
 			ASSERT(testType != TEST_TYPE_PRP, "b2_start-argument implies P-1 factoring; that and PRP-test types not simultaneously specifiable.");
 			testType = TEST_TYPE_PM1;
 		}
@@ -4373,10 +4382,7 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 		#else
 			ASSERT(cpu == FALSE && core == FALSE,"Only one of -nthread, -cpu and -core flags permitted!");
 			snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
-			i64arg = atoll(stFlag);
-			// Must be < 2^32:
-			ASSERT(!(i64arg>>32), "nthread argument must be < 2^32 ... halting.");
-			NTHREADS = (uint32)i64arg;
+			NTHREADS = (uint32)parse_uint64_arg("-nthread", stFlag, 0x7FFFFFFFull);
 			nthread = TRUE;
 			// Use the same affinity-setting code here as for the -cpu option, but simply for cores [0:NTHREADS-1]:
 			sprintf(cbuf,"0:%d",NTHREADS-1);
@@ -4421,7 +4427,7 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 		else if(STREQ(stFlag, "-m") || STREQ(stFlag, "-mersenne"))
 		{
 			snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
-			expo = atoll(stFlag);
+			expo = parse_uint64_arg("-m", stFlag, 0xFFFFFFFFFFFFFFFFull);
 			userSetExponent = 1;
 			// Use 0-pad slot in MvecPtr[] to store user-set-exponent data - that can point to either MersVec
 			// or MvecPRP. if -prp is invoked after the -m {+int} flag, at that point copy any exponent set
@@ -4461,17 +4467,13 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 		else if(STREQ(stFlag, "-base"))
 		{
 			snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
-			i64arg = atoll(stFlag);
-			PRP_BASE = (uint32)i64arg;
+			PRP_BASE = (uint32)parse_uint64_arg("-base", stFlag, 0xFFFFFFFFull);
 		}
 
 		else if(STREQ(stFlag, "-f") || STREQ(stFlag, "-fermat"))
 		{
 			snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
-			i64arg = atoll(stFlag);
-			// Must be < 2^32:
-			ASSERT(!(i64arg>>32), "Fermat-number-index argument must be < 2^32 ... halting.");
-			findex = (uint32)i64arg;
+			findex = (uint32)parse_uint64_arg("-f", stFlag, 0xFFFFFFFFull);
 			/* Make sure the Fermat number index is in range: */
 			if(findex < 13 || findex > 63) {
 				fprintf(stderr, " Fermat number index must be in the range [13,63].\n");
