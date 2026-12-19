@@ -1017,7 +1017,8 @@ based on iteration count versus PM1_S1_PROD_BITS as computed from the B1 bound, 
 	int jhi;
 #endif
 	// num_b is #buffers per unit of extended-pairing-window size M; wsize is #bytes needed per 'word' of the associated bitmap
-	uint32 bigstep_pow2,rsize, np=0,ns=0,ierr,nerr,m2,m_is_odd,m_is_even,num_b,psmall,wsize, k,k0=0, nmodmul = 0,nmodmul_save = 0, p1,p2;
+	uint64 np=0,ns=0,nblk=0;	// Summary counts of prime pairs, singletons and D-blocks: 64-bit, as B2 may exceed 2^32
+	uint32 bigstep_pow2,rsize, ierr,nerr,m2,m_is_odd,m_is_even,num_b,psmall,wsize, k,k0=0, nmodmul = 0,nmodmul_save = 0, p1,p2;
 #if USE_PP1_MULTS
 	uint32 word,bit;
 #elif defined(PM1_DEBUG)
@@ -2483,7 +2484,7 @@ MME = 0;
 		//	ierr += func_mod_square(mult[0], 0x0, n, nmodmul,nmodmul+1,            4ull       + mode_flag, p, scrnFlag,&tdif2, FALSE,                         0x0);	++nmodmul;
 		  #endif	// USE_PP1_MULTS ?
 		#endif	// PM1_STANDALONE ?
-			k++;
+			k++;	nblk++;
 			// (k - k0) = #bigstep-blocks (passes thru above loop) used in stage 2; #modmul = np + ns + 2*(k - k0).
 		}	// endif(q >= q0)
 	#ifndef PM1_STANDALONE
@@ -2561,9 +2562,10 @@ MME = 0;
 	convert_res_FP_bytewise(pow, (uint8*)arrtmp, n, p, &Res64, &Res35m1, &Res36m1);
 S2_RETURN:
 #endif
-	// (k - k0) = #bigstep-blocks (passes thru above loop) used in stage 2; np + ns + 2*(k - k0) = #modmul:
-	nmodmul = np + ns + 2*(k - k0);	// This is actually redundant, but just to spell it out
-	snprintf(cbuf,STR_MAX_LEN*2,"M = %2u: #buf = %4u, #pairs: %u, #single: %u (%5.2f%% paired), #blocks: %u, #modmul: %u\n",m,m*num_b,np,ns,100.0*2*np/(2*np+ns),k-k0,nmodmul);
+	// nblk = (k - k0) = #bigstep-blocks (passes thru above loop) used in stage 2; np + ns + 2*nblk = #modmul.
+	// These are counted in 64 bits: past roughly B2 = 10^11 the pair and singleton counts no longer fit a uint32,
+	// and past 2^32 D-blocks neither does k - k0:
+	snprintf(cbuf,STR_MAX_LEN*2,"M = %2u: #buf = %4u, #pairs: %" PRIu64 ", #single: %" PRIu64 " (%5.2f%% paired), #blocks: %" PRIu64 ", #modmul: %" PRIu64 "\n",m,m*num_b,np,ns,100.0*2*np/(2*np+ns),nblk,np + ns + 2*nblk);
 	mlucas_fprint(cbuf,pm1_standlone+1);
 #ifndef PM1_STANDALONE
 
