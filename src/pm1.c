@@ -2112,7 +2112,7 @@ MME = 0;
 	*/
 	nerr = 0;
 	// Oct 2021: extend qhi by several times D to make sure we don't orphan any unpaired-primes just below B2:
-	qhi = (B2 + m*bigstep);
+	qhi = B2 + (uint64)m*bigstep;	// Widen before multiplying: m*bigstep in uint32 arithmetic can wrap
 	for(q = qlo; q < qhi; q += bigstep)
 	{
 		// Only start actual 0-interval and extended-window pairing when q hits q0:
