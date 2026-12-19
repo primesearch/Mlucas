@@ -333,9 +333,10 @@ int		convert_uint256_base10_char(char*char_buf, uint256 q256);
 
 double	convert_base10_char_double (const char*char_buf);
 uint64	convert_base10_char_uint64 (const char*char_buf);
-int		parse_base10_uint64(const char *s, uint64 max, uint64 *out);
 const char *next_arg_value(char *argv[], int *nargs, const char *flag);
-uint64	parse_uint64_arg(const char *flag, const char *arg, uint64 max);
+uint64	parse_uint64_arg(const char *flag, const char *arg);
+uint32	parse_uint32_arg(const char *flag, const char *arg);
+double	parse_double_arg(const char *flag, const char *arg);
 uint96	convert_base10_char_uint96 (const char*char_buf);
 uint128	convert_base10_char_uint128(const char*char_buf);
 uint192	convert_base10_char_uint192(const char*char_buf);

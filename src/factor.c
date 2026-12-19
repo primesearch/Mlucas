@@ -874,8 +874,7 @@ Others are optional and in some cases mutually exclusive:
 				fprintf(stderr,"*** ERROR: If -kmin/kmax or -kplus used to set bounds for factoring, -bmin [and -bmax] disallowed.\n");
 				goto MFACTOR_HELP;
 			}
-			strncpy(stFlag, next_arg_value(argv, &nargs, stFlag), sizeof(stFlag) - 1);
-			bmin = convert_base10_char_double(stFlag);
+			bmin = parse_double_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		  #ifdef FAC_DEBUG
 			printf("bmin = %lf\n", bmin);
 		  #endif
@@ -887,8 +886,7 @@ Others are optional and in some cases mutually exclusive:
 				fprintf(stderr,"*** ERROR: If -kmin/kmax or -kplus used to set bounds for factoring, -bmax [and -bmin] disallowed.\n");
 				goto MFACTOR_HELP;
 			}
-			strncpy(stFlag, next_arg_value(argv, &nargs, stFlag), sizeof(stFlag) - 1);
-			bmax = convert_base10_char_double(stFlag);
+			bmax = parse_double_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		  #ifdef FAC_DEBUG
 			printf("bmax = %lf\n", bmax);
 		  #endif
@@ -902,7 +900,7 @@ Others are optional and in some cases mutually exclusive:
 				fprintf(stderr,"*** ERROR: If -bmin/bmax or -kplus used to set bounds for factoring, -kmin/kmax disallowed.\n");
 				goto MFACTOR_HELP;
 			}
-			kmin = parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag), 0xFFFFFFFFFFFFFFFFull);
+			kmin = parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		}
 		else if(STREQ(stFlag, "-kmax"))
 		{
@@ -911,7 +909,7 @@ Others are optional and in some cases mutually exclusive:
 				fprintf(stderr,"*** ERROR: If -bmin/bmax or -kplus used to set bounds for factoring, -kmin/kmax disallowed.\n");
 				goto MFACTOR_HELP;
 			}
-			kmax = parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag), 0xFFFFFFFFFFFFFFFFull);
+			kmax = parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		}
 
 		else if(STREQ(stFlag, "-kplus"))
@@ -921,24 +919,26 @@ Others are optional and in some cases mutually exclusive:
 				fprintf(stderr,"*** ERROR: If -bmin/bmax or -kmin/kmax used to set bounds for factoring, -kplus disallowed.\n");
 				goto MFACTOR_HELP;
 			}
-			kplus = parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag), 0xFFFFFFFFFFFFFFFFull);
+			kplus = parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		}
 
 		/* Pass bounds: */
 		else if(STREQ(stFlag, "-passmin"))
 		{
-			passmin = (uint32)parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag), TF_PASSES-1);
+			passmin = parse_uint32_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
+			ASSERT(passmin < TF_PASSES,"factor.c: passmin < TF_PASSES");
 		}
 		else if(STREQ(stFlag, "-passmax"))
 		{
-			passmax = (uint32)parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag), TF_PASSES-1);
+			passmax = parse_uint32_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
+			ASSERT(passmax < TF_PASSES,"factor.c: passmax < TF_PASSES");
 			ASSERT(passmax >= passmin       ,"factor.c: passmax >= passmin");
 		}
 
 		// Number of threads to use?
 		else if(STREQ(stFlag, "-nthread"))
 		{
-			itmp = (uint32)parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag), 0xFFFFFFFFull);
+			itmp = parse_uint32_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		#ifndef MULTITHREAD
 			fprintf(stderr,"Multithreading not enabled; ignoring -nthread argument.\n");
 			NTHREADS = 1;

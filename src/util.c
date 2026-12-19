@@ -5496,34 +5496,22 @@ double	convert_base10_char_double (const char*char_buf)
 }
 
 /********************/
-/* Decimal parsing of unsigned integers, shared by Mlucas, Mfactor and the standalone p-1 driver.
+/* Number parsing shared by Mlucas, Mfactor and the standalone p-1 driver.
 
-base10_uint64_prefix() reads the run of decimal digits at the start of s, which must begin with a digit:
-strtoull() would also accept leading whitespace and a '+' or '-' sign, and reads "-1" as 2^64-1. It
-returns 0 if s does not start with a digit or the value overflows a uint64, else 1, with the value in
+base10_uint64_prefix() reads the decimal number at the start of s: an optional '+', then at least one
+digit. strtoull() alone would also accept leading whitespace and a '-' sign, reading "-1" as 2^64-1.
+It returns 0 if s does not start that way or the value overflows a uint64, else 1, with the value in
 *out and a pointer to the first character after the digits in *end.
 */
 static int base10_uint64_prefix(const char *s, uint64 *out, const char **end)
 {
 	char *endp;
 	unsigned long long val;
-	if(!isdigit((unsigned char)s[0])) return 0;
+	if(!isdigit((unsigned char)s[*s == '+'])) return 0;
 	errno = 0;
 	val = strtoull(s, &endp, 10);
 	if(errno == ERANGE) return 0;
 	*out = (uint64)val;	*end = endp;
-	return 1;
-}
-
-/* Strict parse of a whole string: digits only, nothing before or after them, value in [0,max].
-Returns 1 with the value in *out, or 0 (leaving *out unchanged) for NULL, an empty string, any
-other character, overflow, or a value above max: */
-int parse_base10_uint64(const char *s, uint64 max, uint64 *out)
-{
-	const char *end;
-	uint64 val;
-	if(!s || !base10_uint64_prefix(s, &val, &end) || *end != '\0' || val > max) return 0;
-	*out = val;
 	return 1;
 }
 
@@ -5541,20 +5529,42 @@ const char *next_arg_value(char *argv[], int *nargs, const char *flag)
 	return arg;
 }
 
-/* The numeric value of a command-line flag: a plain decimal integer in [0,max]. A missing or malformed
-value is a user input error, so report it, naming the flag, and exit, rather than misread it the way
-atoi()/atoll() do (text as 0, "1O0" as 1, "-1" or anything past the type's width wrapped around).
-Pass the argv[] string itself rather than a bounded copy, so an over-long value is read or rejected
-whole rather than truncated into a valid-looking one: */
-uint64 parse_uint64_arg(const char *flag, const char *arg, uint64 max)
+/* The numeric value of a command-line flag. A malformed value is a user input error, so report it, naming
+the flag, and exit, rather than misread it the way atoi()/atoll() do (text as 0, "1O0" as 1, "-1" or
+anything past the type's width wrapped around). The whole string must be the number: nothing before or
+after it. Pass the argv[] string itself rather than a bounded copy, so an over-long value is read or
+rejected whole rather than truncated into a valid-looking one. Callers check any narrower range: */
+uint64 parse_uint64_arg(const char *flag, const char *arg)
 {
+	const char *end;
 	uint64 val;
-	if(!arg) {
-		fprintf(stderr, "*** ERROR: Command-line flag '%s' requires a value, but none was given.\n", flag);
+	if(!base10_uint64_prefix(arg, &val, &end) || *end != '\0') {
+		fprintf(stderr, "*** ERROR: Command-line flag '%s' requires an integer in [0,%" PRIu64 "], but was given '%.100s'.\n", flag, ~(uint64)0, arg);
 		exit(EXIT_FAILURE);
 	}
-	if(!parse_base10_uint64(arg, max, &val)) {
-		fprintf(stderr, "*** ERROR: Command-line flag '%s' requires an integer in [0,%" PRIu64 "], but was given '%.100s'.\n", flag, max, arg);
+	return val;
+}
+
+uint32 parse_uint32_arg(const char *flag, const char *arg)
+{
+	const char *end;
+	uint64 val;
+	if(!base10_uint64_prefix(arg, &val, &end) || *end != '\0' || val > 0xFFFFFFFFull) {
+		fprintf(stderr, "*** ERROR: Command-line flag '%s' requires an integer in [0,4294967295], but was given '%.100s'.\n", flag, arg);
+		exit(EXIT_FAILURE);
+	}
+	return (uint32)val;
+}
+
+/* Same for a floating-point value, in any form strtod() reads, e.g. 22.5 or 1e5: */
+double parse_double_arg(const char *flag, const char *arg)
+{
+	char *end;
+	double val;
+	errno = 0;
+	val = strtod(arg, &end);
+	if(end == arg || isspace((unsigned char)arg[0]) || *end != '\0' || errno == ERANGE || !isfinite(val)) {
+		fprintf(stderr, "*** ERROR: Command-line flag '%s' requires a number, but was given '%.100s'.\n", flag, arg);
 		exit(EXIT_FAILURE);
 	}
 	return val;
@@ -5562,7 +5572,7 @@ uint64 parse_uint64_arg(const char *flag, const char *arg, uint64 max)
 
 /* Lenient form, for reading a number out of a line of text, e.g. a savefile field: leading and trailing
 whitespace (including the newline fgets() keeps) is allowed, and an empty or all-whitespace string reads
-as 0. Anything else besides the digits, or a value that overflows a uint64, is a fatal error. (Before this
+as 0. Anything else besides the number, or a value that overflows a uint64, is a fatal error. (Before this
 used strtoull(), whitespace between digits was skipped, so "4 2" read as 42, and a value just above 2^64-1
 wrapped, e.g. 18446744073709551616 read as 0.) */
 uint64 convert_base10_char_uint64 (const char*char_buf)
@@ -5572,7 +5582,7 @@ uint64 convert_base10_char_uint64 (const char*char_buf)
 	while(isspace((unsigned char)*s)) s++;
 	if(*s == '\0') return 0;
 	if(!base10_uint64_prefix(s, &val, &end)) {
-		if(isdigit((unsigned char)*s)) {
+		if(isdigit((unsigned char)s[*s == '+'])) {
 			fprintf(stderr, "ERROR: convert_base10_char_uint64: input string %s overflows uint64.\n", char_buf);
 		} else {
 			fprintf(stderr, "ERROR: convert_base10_char_uint64: non-digit character '%c' at offset %u in input string %s\n", *s, (uint32)(s - char_buf), char_buf);

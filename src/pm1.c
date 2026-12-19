@@ -1054,13 +1054,13 @@ based on iteration count versus PM1_S1_PROD_BITS as computed from the B1 bound, 
 		// Each value is checked for presence and parsed at full width, with the same helpers Mlucas uses:
 		// atoi() read text as 0, wrapped e.g. -m 4294967297 to 1 and truncated -b2 to an int:
 		if(STREQ(stFlag, "-bigstep")) {
-			bigstep = (uint32)parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag), 0xFFFFFFFFull);
+			bigstep = parse_uint32_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		} else if(STREQ(stFlag, "-b1")) {
-			B1 = (uint32)parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag), 0xFFFFFFFFull);
+			B1 = parse_uint32_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		} else if(STREQ(stFlag, "-b2")) {
-			B2 = parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag), 0xFFFFFFFFFFFFFFFFull);
+			B2 = parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		} else if(STREQ(stFlag, "-m")) {
-			m = (uint32)parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag), 0xFFFFFFFFull);
+			m = parse_uint32_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		} else {
 			fprintf(stderr, "*** ERROR: Unrecognized flag %s.\n", stFlag);	return 1;
 		}
