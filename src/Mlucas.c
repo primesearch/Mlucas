@@ -4453,15 +4453,11 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 			if(nargs < argc) {
 				snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
 				if(isdigit((unsigned char)stFlag[0])) {
-					// Range-check the full-width parse *before* narrowing: testing PRP_BASE+1 == 0
-					// afterwards only catches a value whose low 32 bits happen to be 0xFFFFFFFF,
-					// so e.g. -prp 4294967297 silently became base 1:
-					const uint64 prp_base64 = strtoull(stFlag,0x0,10);
-					if(prp_base64 > 0xFFFFFFFFull) {
+					PRP_BASE = atoll(stFlag);
+					if(PRP_BASE+1 == 0) {
 						snprintf(cbuf,sizeof(cbuf), "*** ERROR: Numeric arg to -prp flag, '%s', overflows uint32 field.\n", stFlag);
 						ASSERT(0,cbuf);
 					}
-					PRP_BASE = (uint32)prp_base64;
 				}
 				else
 					--nargs;
