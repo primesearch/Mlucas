@@ -253,11 +253,13 @@ The scratch array (2nd input argument) is only needed for data table initializat
 	radix{1008,4032}_main_carry_loop.h carry the '#warning No avx-512 mers-mod carry support yet!',
 	and under USE_AVX512 + Mersenne the carry step emits no code whatsoever.
 
-	Without this check the run still fails, but further downstream and less clearly: the
-	thread-local half_arr memcheck reads '#ifdef USE_AVX', so in an AVX-512 build it probes the
-	4-lane AVX offsets +40/+56 and asserts. radix960, which does support AVX-512 Mersenne, carries
-	a no-op '#ifdef USE_AVX512' arm that silences exactly that assert. Do NOT add that arm here
-	while the carry is still missing: it would turn a loud failure into a silently wrong residue.
+	Without this check the run still fails, but later and less clearly: the thread-local memcheck
+	in radix{1008,4032}_ditN_cy_dif1.c multiplies a Mersenne base by its inverse at half_arr offsets
+	+40/+56, which are only right for the 4-lane AVX data layout, so in an AVX-512 build it asserts.
+	radix960, which does have an AVX-512 Mersenne carry, has the same memcheck but skips it in AVX-512
+	builds with an empty '#ifdef USE_AVX512' arm. Do NOT give radix1008/4032 that empty arm while the
+	carry is still missing: that assert is all that would otherwise stop them, so removing it would
+	turn a loud failure into a silently wrong residue.
 
 	This check sits ahead of the first_entry logic, not inside the init block, so a rejected call leaves
 	the cached init state alone. Inside the init block it returned after first_entry had been cleared, the
