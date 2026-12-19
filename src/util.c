@@ -5496,61 +5496,95 @@ double	convert_base10_char_double (const char*char_buf)
 }
 
 /********************/
-/* Basically a 64-bit version of the <stdlib.h> strtoul function: */
+/* Decimal parsing of unsigned integers, shared by Mlucas, Mfactor and the standalone p-1 driver.
+
+base10_uint64_prefix() reads the run of decimal digits at the start of s, which must begin with a digit:
+strtoull() would also accept leading whitespace and a '+' or '-' sign, and reads "-1" as 2^64-1. It
+returns 0 if s does not start with a digit or the value overflows a uint64, else 1, with the value in
+*out and a pointer to the first character after the digits in *end.
+*/
+static int base10_uint64_prefix(const char *s, uint64 *out, const char **end)
+{
+	char *endp;
+	unsigned long long val;
+	if(!isdigit((unsigned char)s[0])) return 0;
+	errno = 0;
+	val = strtoull(s, &endp, 10);
+	if(errno == ERANGE) return 0;
+	*out = (uint64)val;	*end = endp;
+	return 1;
+}
+
+/* Strict parse of a whole string: digits only, nothing before or after them, value in [0,max].
+Returns 1 with the value in *out, or 0 (leaving *out unchanged) for NULL, an empty string, any
+other character, overflow, or a value above max: */
+int parse_base10_uint64(const char *s, uint64 max, uint64 *out)
+{
+	const char *end;
+	uint64 val;
+	if(!s || !base10_uint64_prefix(s, &val, &end) || *end != '\0' || val > max) return 0;
+	*out = val;
+	return 1;
+}
+
+/* The value of a command-line flag, normally argv[nargs] on entry. If the flag was the last argument,
+argv[nargs] is the NULL terminator: report that and exit, rather than hand NULL to the caller and step
+nargs past the end of argv[]. Otherwise advance nargs past the value and return it: */
+const char *next_arg_value(char *argv[], int *nargs, const char *flag)
+{
+	const char *arg = argv[*nargs];
+	if(arg == NULL) {
+		fprintf(stderr, "*** ERROR: Command-line flag '%s' requires a value, but none was given.\n", flag);
+		exit(EXIT_FAILURE);
+	}
+	(*nargs)++;
+	return arg;
+}
+
+/* The numeric value of a command-line flag: a plain decimal integer in [0,max]. A missing or malformed
+value is a user input error, so report it, naming the flag, and exit, rather than misread it the way
+atoi()/atoll() do (text as 0, "1O0" as 1, "-1" or anything past the type's width wrapped around).
+Pass the argv[] string itself rather than a bounded copy, so an over-long value is read or rejected
+whole rather than truncated into a valid-looking one: */
+uint64 parse_uint64_arg(const char *flag, const char *arg, uint64 max)
+{
+	uint64 val;
+	if(!arg) {
+		fprintf(stderr, "*** ERROR: Command-line flag '%s' requires a value, but none was given.\n", flag);
+		exit(EXIT_FAILURE);
+	}
+	if(!parse_base10_uint64(arg, max, &val)) {
+		fprintf(stderr, "*** ERROR: Command-line flag '%s' requires an integer in [0,%" PRIu64 "], but was given '%.100s'.\n", flag, max, arg);
+		exit(EXIT_FAILURE);
+	}
+	return val;
+}
+
+/* Lenient form, for reading a number out of a line of text, e.g. a savefile field: leading and trailing
+whitespace (including the newline fgets() keeps) is allowed, and an empty or all-whitespace string reads
+as 0. Anything else besides the digits, or a value that overflows a uint64, is a fatal error. (Before this
+used strtoull(), whitespace between digits was skipped, so "4 2" read as 42, and a value just above 2^64-1
+wrapped, e.g. 18446744073709551616 read as 0.) */
 uint64 convert_base10_char_uint64 (const char*char_buf)
 {
-	uint64 curr_sum = (uint64)0;
-	uint32 i;
-	int done_with_leading_whitespace = FALSE;
-	char c;
-	uint64 curr_digit, hi;
-
-	/* Read the decimal digits from the string from left to right,
-	skipping any leading whitespace, and stopping if either non-leading
-	whitespace or '\0' is encountered:
-	*/
-	for(i=0; i != 0xffffffff; i++)
-	{
-		c = char_buf[i];
-		if(!isdigit((unsigned char)c))
-		{
-			if(isspace((unsigned char)c))
-			{
-				if(done_with_leading_whitespace)
-					break;
-				else
-					continue;
-			}
-
-			done_with_leading_whitespace = TRUE;
-
-			if(c == '\n' || c == '\0')
-			{
-				break;
-			}
-			else
-			{
-				fprintf(stderr,"convert_base10_char_uint64: isdigit(c) fails, s = %s, i = %u, c = %c\n", char_buf, i, c);
-				ASSERT(0,"0");
-			}
+	const char *s = char_buf, *end;
+	uint64 val;
+	while(isspace((unsigned char)*s)) s++;
+	if(*s == '\0') return 0;
+	if(!base10_uint64_prefix(s, &val, &end)) {
+		if(isdigit((unsigned char)*s)) {
+			fprintf(stderr, "ERROR: convert_base10_char_uint64: input string %s overflows uint64.\n", char_buf);
+		} else {
+			fprintf(stderr, "ERROR: convert_base10_char_uint64: non-digit character '%c' at offset %u in input string %s\n", *s, (uint32)(s - char_buf), char_buf);
 		}
-		curr_digit = (uint64)(c - CHAROFFSET);
-		ASSERT(curr_digit < 10,"convert_base10_char_uint64: curr_digit < 10");
-		/* Store 10*currsum in a 128-bit product, so can check for overflow: */
-	#ifdef MUL_LOHI64_SUBROUTINE
-		MUL_LOHI64((uint64)10,curr_sum,&curr_sum,&hi);
-	#else
-		MUL_LOHI64((uint64)10,curr_sum, curr_sum, hi);
-	#endif
-		if(hi != 0)
-		{
-			fprintf(stderr, "ERROR: Mul-by-10 overflows in convert_base10_char_uint64: Offending input string = %s\n", char_buf);
-			ASSERT(0,"0");
-		}
-		curr_sum += curr_digit;	/* Since currsum now a multiple of 10, adding a single digit at the low end can't overflow */
+		ASSERT(0,"0");
 	}
-
-	return curr_sum;
+	while(isspace((unsigned char)*end)) end++;
+	if(*end != '\0') {
+		fprintf(stderr, "ERROR: convert_base10_char_uint64: non-digit character '%c' at offset %u in input string %s\n", *end, (uint32)(end - char_buf), char_buf);
+		ASSERT(0,"0");
+	}
+	return val;
 }
 
 uint96	convert_base10_char_uint96 (const char*char_buf)
