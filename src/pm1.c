@@ -1009,7 +1009,9 @@ based on iteration count versus PM1_S1_PROD_BITS as computed from the B1 bound, 
   #endif
 #endif	// #ifdef PM1_STANDALONE
 	const char func[] = "pm1_stage2";
-	char stFlag[STR_MAX_LEN];
+#ifdef PM1_STANDALONE
+	char stFlag[STR_MAX_LEN];	// Only the standalone driver's argv loop uses it
+#endif
 	int retval = 0, i,j,jeven;	// Make i,j signed to allow for downward-running loop indices & loop control
 #if USE_PP1_MULTS
 	int jhi;
@@ -1039,27 +1041,34 @@ based on iteration count versus PM1_S1_PROD_BITS as computed from the B1 bound, 
   #endif
   #ifdef PM1_STANDALONE
 	/******** command-line-argument processing while() loop: ********/
-	uint32 nargs = 1;
+	int nargs = 1;
 	while(argv[nargs]) {
-		strncpy(stFlag, argv[nargs++], STR_MAX_LEN);
+		// snprintf() always terminates; strncpy() does not when the argument is STR_MAX_LEN or more characters long:
+		snprintf(stFlag, sizeof(stFlag), "%s", argv[nargs++]);
 		if(stFlag[0] != '-') {
 			fprintf(stderr, "*** ERROR: Illegal command-line option %s\n", stFlag);
 			fprintf(stderr, "*** The required command-line options are -bigstep [210|330|420|660|840] -b1 [int > 0] -b2 [int > 0] -m [int > 0]\n");	return 1;
 		}
 
+		// Each value is checked for presence and parsed at full width, with the same helpers Mlucas uses:
+		// atoi() read text as 0, wrapped e.g. -m 4294967297 to 1 and truncated -b2 to an int:
 		if(STREQ(stFlag, "-bigstep")) {
-			strncpy(stFlag, argv[nargs++], STR_MAX_LEN);	bigstep = atoi(stFlag);
+			bigstep = (uint32)parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag), 0xFFFFFFFFull);
 		} else if(STREQ(stFlag, "-b1")) {
-			strncpy(stFlag, argv[nargs++], STR_MAX_LEN);	B1 = atoi(stFlag);
+			B1 = (uint32)parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag), 0xFFFFFFFFull);
 		} else if(STREQ(stFlag, "-b2")) {
-			strncpy(stFlag, argv[nargs++], STR_MAX_LEN);	B2 = atoi(stFlag);
+			B2 = parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag), 0xFFFFFFFFFFFFFFFFull);
 		} else if(STREQ(stFlag, "-m")) {
-			strncpy(stFlag, argv[nargs++], STR_MAX_LEN);	m = atoi(stFlag);
+			m = (uint32)parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag), 0xFFFFFFFFull);
 		} else {
 			fprintf(stderr, "*** ERROR: Unrecognized flag %s.\n", stFlag);	return 1;
 		}
 	}
 	ASSERT(bigstep && B1 && B2 && m, "All 4 args bigstep,b1,b2,m must be set > 0!");
+	// Stage 2 runs q up to B2 + m*bigstep (see the qhi computation below), which must not wrap past 2^64, else the loop gets zero passes:
+	if(B2 > ~0ull - (uint64)m*bigstep) {
+		fprintf(stderr, "*** ERROR: -b2 %" PRIu64 " is too large: B2 + m*bigstep must be at most 18446744073709551615.\n", B2);	return 1;
+	}
 	B2_start = (uint64)B1;
   #else
 	// Check function pointer to [mers|fermat]_mod_square based on modulus type:
@@ -1092,7 +1101,7 @@ based on iteration count versus PM1_S1_PROD_BITS as computed from the B1 bound, 
 	} else if(bigstep == 840) {	// 2^3.3.5.7
 		num_b = 96;	bigstep_pow2 = 3; rsize = 3; psmall = 11;
 	} else {
-		fprintf(stderr, "*** ERROR: -bigstep arg must be one of [210|330|420|660|840]; user entered %s.\n", stFlag);	return 1;
+		fprintf(stderr, "*** ERROR: -bigstep arg must be one of [210|330|420|660|840]; user entered %u.\n", bigstep);	return 1;
 	}
 	wsize = num_b>>2;	// bitmap word has 2*num_b bits and num_b>>2 bytes
 	/*
