@@ -346,6 +346,25 @@ The (very rough) time estimates are for 1000 iterations done using 4 or more cor
 	-s/-m means Lucas-Lehmer test iterations with initial seed 4, -f means Pe'pin-test
 	squarings with initial seed 3.
 
+ -stress-test {int}
+	Repeat the self-tests selected by the other options {int} times in the same process, or until
+	one stops the run if {int} is 0. This is meant for stability testing, where restarting the
+	program for every pass leaves the CPU idle in between. It needs a self-test (-s, or -fft with
+	-iters); given without one, it is an error (status 1). Only the first pass writes cfg-file
+	entries.
+	A stress test stops at the first radix set which gives a wrong residue or is halted by an error
+	(the "wrong" and "halted" statuses of -report), even where the exit status of section [1] would
+	not count it as a failure. It then exits with status 1 for a wrong residue, which is never
+	legitimate, and 4 for a halt, which can also happen on healthy hardware. A radix set rejected
+	for its roundoff level or skipped does not stop it. A pass in which no radix set could be run
+	at all (every one skipped) stops the run with status 2, since repeating it would test nothing.
+	Otherwise a run which completes its passes exits as in section [1], over all of its passes.
+	With -report each record carries its pass number, from 0, and the "done" record the passes
+	completed and whether the run stopped inside a pass.
+	Without -shift, a stress test uses residue shift 0, so every pass does the same computation:
+	with other shifts, the self-test exponent at the top of some FFT lengths can reach a fatal
+	roundoff error (e.g. at 16K). An explicit -shift is used as given.
+
 ======================
 
 [9]: P-1 Factoring:

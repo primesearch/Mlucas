@@ -4114,6 +4114,8 @@ static const char *selftest_status_name[ST_NSTATUS] = { "passed", "unverified", 
 enum selftest_check { CHECK_NONE, CHECK_ANCHOR, CHECK_REFERENCE, CHECK_CONSENSUS };
 static const char *selftest_check_name[] = { "none", "anchor", "reference", "consensus" };
 static FILE *selftest_report_fp = 0x0;
+static uint32 selftest_report_pass = 0;	// -stress-test: the pass the records belong to, from 0
+static uint64 selftest_default_shift = -1ull;	// The shift a run without -shift uses: -1 = random, 0 under -stress-test
 
 /* The status of one radix set. agreed is 1 or 0 for a residue compared with the reference or the consensus,
 -1 when nothing was compared. roe_exceeded is the self-test's roundoff limit test. In order:
@@ -4201,7 +4203,7 @@ static enum selftest_status selftest_record(uint32 count[], uint32 total[], cons
 		return st;
 	err &= 0xff;
 	get_fft_radices(kblocks, radix_set, &nrad, rad, 10);
-	selftest_report_printf("{\"type\":\"radix_set\",\"number\":\"%s\",\"fft_k\":%u,\"radix_set\":%d,\"radices\":[", number, kblocks, radix_set);
+	selftest_report_printf("{\"type\":\"radix_set\",\"pass\":%u,\"number\":\"%s\",\"fft_k\":%u,\"radix_set\":%d,\"radices\":[", selftest_report_pass, number, kblocks, radix_set);
 	for(i = 0; i < nrad; i++) {
 		selftest_report_printf("%s%u", i ? "," : "", rad[i]);
 	}
@@ -4236,20 +4238,21 @@ static void selftest_report_length(uint32 kblocks, int passed, int tried, int un
 {
 	if(!selftest_report_fp)
 		return;
-	selftest_report_printf("{\"type\":\"fft_length\",\"fft_k\":%u,\"tuning\":{\"passed\":%d,\"tried\":%d,\"unavailable\":%d},"
-		"\"usable\":%s,\"cfg_written\":%s,\"complete\":%s,\"by_status\":", kblocks, passed, tried, unavailable,
+	selftest_report_printf("{\"type\":\"fft_length\",\"pass\":%u,\"fft_k\":%u,\"tuning\":{\"passed\":%d,\"tried\":%d,\"unavailable\":%d},"
+		"\"usable\":%s,\"cfg_written\":%s,\"complete\":%s,\"by_status\":", selftest_report_pass, kblocks, passed, tried, unavailable,
 		usable ? "true" : "false", cfg_written ? "true" : "false", complete ? "true" : "false");
 	selftest_report_counts(count);
 	selftest_report_printf("}\n");
 	selftest_report_flush();
 }
 
-// The last record: the totals by status and the exit status the run returns, so the report alone has the verdict:
-static void selftest_report_done(const uint32 total[], int exit_status)
+// The last record: the passes completed, whether the run stopped inside a pass (-stress-test), the totals by status
+// and the exit status the run returns, so the report alone has the verdict:
+static void selftest_report_done(const uint32 total[], uint32 passes, int partial, int exit_status)
 {
 	if(!selftest_report_fp)
 		return;
-	selftest_report_printf("{\"type\":\"done\",\"by_status\":");
+	selftest_report_printf("{\"type\":\"done\",\"passes_completed\":%u,\"partial_pass\":%s,\"by_status\":", passes, partial ? "true" : "false");
 	selftest_report_counts(total);
 	selftest_report_printf(",\"exit_status\":%d}\n", exit_status);
 	selftest_report_flush();
@@ -4306,6 +4309,12 @@ int 	main(int argc, char *argv[])
 	int st_roe = 0, st_exit = 0;
 	const char *report_path = 0x0;	// -report: opened once the arguments show a self-test will run
 	char st_number[32];
+	/* -stress-test: passes requested (0 = until one stops it) and completed; whether the run stopped at a wrong or halted
+	radix set, or because a pass could run none; the radix sets this pass computed, and the exit status: */
+	enum selftest_status st_status = ST_PASSED;
+	uint32 nloop = 1, iloop = 0;
+	int st_stopped = FALSE, st_nothing = FALSE;
+	uint32 st_pass_base = 0;	// radix sets computed (not skipped) before this pass
 	struct res_triplet new_res = {0ull,0ull,0ull};
 	struct testMers*MvecPtr = MersVec;	// Set this to point at either MersVec (the default) or MvecPRP, depending on test type
 
@@ -4468,6 +4477,18 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 			// Must be < 2^32:
 			ASSERT(!(i64arg>>32), "#iters argument must be < 2^32 ... halting.");
 			iters = (uint32)i64arg;
+		}
+
+		else if(STREQ(stFlag, "-stress-test"))
+		{
+			if(nargs >= argc) {
+				fprintf(stderr,"ERROR: -stress-test needs a number of passes.\n");	exit(EXIT_FAILURE);
+			}
+			i64arg = strtoull(argv[nargs],&cptr,10);
+			if(cptr == argv[nargs] || *cptr != '\0' || argv[nargs][0] == '-' || (i64arg>>32)) {
+				fprintf(stderr,"ERROR: -stress-test argument = %s: must be an integer in [0,2^32-1].\n",argv[nargs]);	exit(EXIT_FAILURE);
+			}
+			nloop = (uint32)i64arg;	nargs++;
 		}
 
 		else if(STREQ(stFlag, "-report"))
@@ -4828,6 +4849,19 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 		}
 	}
 
+	if(nloop != 1) {
+		if(!selfTest) {	// As for -report
+			fprintf(stderr,"ERROR: -stress-test needs a self-test (-s, or -fft with -iters).\n");	exit(EXIT_FAILURE);
+		}
+		// Without -shift each test starts from a random shift, so the passes differ, and with some shifts a few
+		// self-test exponents at the top of their FFT length reach a fatal roundoff error on healthy hardware.
+		// Repeat the same computation in every pass instead, unless -shift asks for something else:
+		if(RES_SHIFT == -1ull) {
+			RES_SHIFT = 0ull;	selftest_default_shift = 0ull;
+			fprintf(stderr,"INFO: -stress-test without -shift: using residue shift 0, so every pass repeats the same computation.\n");
+		}
+	}
+
 	// A user-specified self-test exponent (-m) or Fermat index (-f) is stored in the empty 0-pad slot of
 	// MvecPtr[]/FermVec[], whose reference residues are 0. The residue-verification path (below) then treats
 	// it as brand-new data (new_data = TRUE) and never checks the computed residues against the built-in
@@ -5142,6 +5176,7 @@ TIMING_TEST_LOOP:
 		}
 		if(!nsweep) {
 			fprintf(stderr,"INFO: every supported FFT length has a reference-table row - nothing to sweep.\n");
+			nloop = 1;	// -stress-test: nothing to repeat, so end as without it
 			goto DONE;
 		}
 		ASSERT(start == 0, "coverage sweep: starting index must be 0!");
@@ -5157,6 +5192,9 @@ TIMING_TEST_LOOP:
 	else
 		maxFFT = MvecPtr[finish-1].fftLength;
 
+SELFTEST_LOOP:	// -stress-test returns here for each further pass
+	selftest_report_pass = iloop;
+	for(st_pass_base = 0, i = 0; i < ST_NSTATUS; i++) { if(i != ST_SKIPPED) st_pass_base += st_total[i]; }
 	for (xNum = start; xNum < finish; xNum++)    /* Step through the exponents */
 	{
 		new_data = FALSE;	Res64 = Res36m1 = Res35m1 = 0ull;
@@ -5270,11 +5308,16 @@ TIMING_TEST_LOOP:
 			{
 				fprintf(stderr, "***** Excessive level of roundoff error detected - this radix set will not be used. *****\n");
 				++ncase_skip;
-				selftest_record(st_count, st_total, st_number, iarg, radix_set, iters,
+				st_status = selftest_record(st_count, st_total, st_number, iarg, radix_set, iters,
 					selftest_table_check(have_ref, retVal), selftest_table_agreed(have_ref, retVal), retVal, st_roe, runtime);
 				if(radset >= 0) {	// If user-specified radix set, do only that one:
 					selftest_report_length(iarg, 0, 1, 0, FALSE, FALSE, TRUE, st_count);
+					st_stopped = (nloop != 1 && (st_status == ST_WRONG || st_status == ST_HALTED));
 					++nfail_unusable; goto DONE;
+				}
+				if(nloop != 1 && (st_status == ST_WRONG || st_status == ST_HALTED)) {	// -stress-test: a stability test ends at the first one
+					selftest_report_length(iarg, nradix_set_succeed, radix_set + 1 - nradix_set_skipped, nradix_set_skipped, FALSE, FALSE, FALSE, st_count);
+					st_stopped = TRUE;	goto DONE;
 				}
 				runtime = 0.0; ++radix_set; continue;
 			}
@@ -5303,19 +5346,24 @@ TIMING_TEST_LOOP:
 				++ncase_skip;
 				if((retVal & 0xff) == ERR_INCORRECT_RES64)
 					++nfail_wrong;
-				selftest_record(st_count, st_total, st_number, iarg, radix_set, iters,
+				st_status = selftest_record(st_count, st_total, st_number, iarg, radix_set, iters,
 					selftest_table_check(have_ref, retVal), selftest_table_agreed(have_ref, retVal), retVal, st_roe, runtime);
 				if(radset >= 0) {	// If user-specified radix set, do only that one:
 					i = (retVal == ERR_RADIX0_UNAVAILABLE);	// #216 leaves these out of the radix sets tried
 					selftest_report_length(iarg, 0, 1-i, i, FALSE, FALSE, TRUE, st_count);
+					st_stopped = (nloop != 1 && (st_status == ST_WRONG || st_status == ST_HALTED));
 					if((retVal & 0xff) != ERR_INCORRECT_RES64) ++nfail_unusable;
 					goto DONE;
+				}
+				if(nloop != 1 && (st_status == ST_WRONG || st_status == ST_HALTED)) {	// -stress-test: a stability test ends at the first one
+					selftest_report_length(iarg, nradix_set_succeed, radix_set + 1 - nradix_set_skipped, nradix_set_skipped, FALSE, FALSE, FALSE, st_count);
+					st_stopped = TRUE;	goto DONE;
 				}
 				runtime = 0.0; ++radix_set; continue;
 			}
 			else if(radset >= 0)	// If user-specified radix set, do only that one:
 			{
-				selftest_record(st_count, st_total, st_number, iarg, radix_set, iters,
+				st_status = selftest_record(st_count, st_total, st_number, iarg, radix_set, iters,
 					selftest_table_check(have_ref, retVal), selftest_table_agreed(have_ref, retVal), retVal, st_roe, runtime);
 				selftest_report_length(iarg, 1, 1, 0, TRUE, FALSE, TRUE, st_count);
 				++ncase_pass;	goto DONE;
@@ -5336,7 +5384,7 @@ TIMING_TEST_LOOP:
 					new_res.sh2 = Res36m1;
 					nradix_set_succeed++;	// This assumes when doing such a new-data-selftest the initial radset gives the correct result,
 											// which may not be justified, but we can add fancier consensus-weighing logic later, if needed.
-					selftest_record(st_count, st_total, st_number, iarg, radix_set, iters, CHECK_ANCHOR, -1, retVal, st_roe, runtime);
+					st_status = selftest_record(st_count, st_total, st_number, iarg, radix_set, iters, CHECK_ANCHOR, -1, retVal, st_roe, runtime);
 				}
 				else if			// All subsequent radix sets must match to produce a consensus result:
 				(
@@ -5346,7 +5394,7 @@ TIMING_TEST_LOOP:
 				)
 				{
 					nradix_set_succeed++;
-					selftest_record(st_count, st_total, st_number, iarg, radix_set, iters, CHECK_CONSENSUS, 1, retVal, st_roe, runtime);
+					st_status = selftest_record(st_count, st_total, st_number, iarg, radix_set, iters, CHECK_CONSENSUS, 1, retVal, st_roe, runtime);
 				} else {
 					// Res64 is invariant under choice of radix set, so a mismatch here means one of the
 					// two radix sets is computing the wrong answer. With no stored reference we cannot
@@ -5355,12 +5403,16 @@ TIMING_TEST_LOOP:
 					fprintf(stderr, " current   = %016" PRIX64 ", %11.0f, %11.0f\n", Res64      ,(double)Res35m1    ,(double)Res36m1    );
 					fprintf(stderr, " consensus = %016" PRIX64 ", %11.0f, %11.0f\n", new_res.sh0,(double)new_res.sh1,(double)new_res.sh2);
 					++nfail_wrong;	++ncase_skip;
-					selftest_record(st_count, st_total, st_number, iarg, radix_set, iters, CHECK_CONSENSUS, 0, retVal, st_roe, runtime);
+					st_status = selftest_record(st_count, st_total, st_number, iarg, radix_set, iters, CHECK_CONSENSUS, 0, retVal, st_roe, runtime);
+					if(nloop != 1 && (st_status == ST_WRONG || st_status == ST_HALTED)) {	// -stress-test: a stability test ends at the first one
+						selftest_report_length(iarg, nradix_set_succeed, radix_set + 1 - nradix_set_skipped, nradix_set_skipped, FALSE, FALSE, FALSE, st_count);
+						st_stopped = TRUE;	goto DONE;
+					}
 					runtime = 0.0; ++radix_set; continue;
 				}
 			} else {	// If not a new-data self-tests (i.e. it's a regular -s one), getting here means the current radset succeeded:
 				nradix_set_succeed++;
-				selftest_record(st_count, st_total, st_number, iarg, radix_set, iters, CHECK_REFERENCE, 1, retVal, st_roe, runtime);
+				st_status = selftest_record(st_count, st_total, st_number, iarg, radix_set, iters, CHECK_REFERENCE, 1, retVal, st_roe, runtime);
 			}
 			++ncase_pass;
 
@@ -5398,7 +5450,7 @@ TIMING_TEST_LOOP:
 		// (radix_best < 0) test still catches the length, so no cfg entry gets written on a vacuous 0-of-0.
 		nradix_set_tried = radix_set - nradix_set_skipped;	// #radix-sets actually attempted by this build
 		i = !(radix_best < 0 || runtime_best == 0.0 || nradix_set_succeed < (nradix_set_tried+1)/2);	// Usable: gets a cfg-file entry
-		selftest_report_length(iarg, nradix_set_succeed, nradix_set_tried, nradix_set_skipped, i, i, TRUE, st_count);
+		selftest_report_length(iarg, nradix_set_succeed, nradix_set_tried, nradix_set_skipped, i, i && !iloop, TRUE, st_count);
 		if(radix_best < 0 || runtime_best == 0.0 || nradix_set_succeed < (nradix_set_tried+1)/2)
 		{
 			sprintf(cbuf, "WARNING: %d of %d radix-sets at FFT length %u K passed (%d skipped as unavailable in this build) - skipping it. PLEASE CHECK YOUR BUILD OPTIONS.\n",nradix_set_succeed,nradix_set_tried,iarg,nradix_set_skipped);
@@ -5408,6 +5460,12 @@ TIMING_TEST_LOOP:
 		/* If get a nonzero best-runtime, write the corresponding radix set index to the .cfg file: */
 		else
 		{
+			// -stress-test: the first pass wrote the cfg-file entry for this FFT length, later ones only test:
+			if(iloop) {
+				fprintf(stderr, "INFO: %d of %d radix-sets at FFT length %u K passed (%d skipped as unavailable in this build).\n",nradix_set_succeed,nradix_set_tried,iarg,nradix_set_skipped);
+				fprintf(stderr, "/ **************************************************************************** /\n\n");
+				continue;
+			}
 			sprintf(cbuf, "INFO: %d of %d radix-sets at FFT length %u K passed (%d skipped as unavailable in this build) - writing cfg-file entry.\n",nradix_set_succeed,nradix_set_tried,iarg,nradix_set_skipped);
 			fprintf(stderr,"%s", cbuf);	++nfft_done;
 
@@ -5488,8 +5546,29 @@ DONE:
 
 	Callers wanting the strongest gate should treat any nonzero status as failure; callers on a host
 	with a known-marginal FFT length can gate on status 1 alone and still catch every wrong answer. */
+	/* -stress-test: start the next pass, unless the requested passes are done or a wrong or halted radix set
+	stopped the run. A pass which computed nothing (every radix set skipped) stops it too, with status 2:
+	repeating it would test nothing, forever with -stress-test 0. */
+	if(selfTest && nloop != 1 && !st_stopped) {
+		for(j = 0, i = 0; i < ST_NSTATUS; i++) { if(i != ST_SKIPPED) j += st_total[i]; }
+		if((uint32)j == st_pass_base) {
+			fprintf(stderr, "ERROR: -stress-test: no radix set of pass %u could be run - stopping.\n", iloop);
+			st_nothing = TRUE;
+		} else if(++iloop < nloop || !nloop) {
+			fprintf(stderr, "INFO: self-test pass %u done, starting the next.\n\n", iloop);
+			goto SELFTEST_LOOP;
+		}
+	} else if(selfTest && nloop == 1)
+		iloop = 1;	// The one pass, complete
 	st_exit = (selfTest && (nfail_wrong | nfail_unusable)) ? (nfail_wrong ? 1 : 2) : 0;
-	selftest_report_done(st_total, st_exit);
+	if(st_stopped)	// -stress-test: 1 for a wrong residue, which is never legitimate; 4 for a halt, which can be
+		st_exit = (nfail_wrong || st_status == ST_WRONG) ? 1 : 4;
+	else if(st_nothing)
+		st_exit = 2;	// -stress-test: a pass could run nothing, i.e. it tested nothing
+	selftest_report_done(st_total, iloop, st_stopped && radset < 0, st_exit);	// A -radset pass is one radix set
+	if(st_stopped)
+		fprintf(stderr, "\n  -stress-test: stopped in pass %u at a radix set which %s (see above).\n", iloop,
+			st_exit == 1 ? "gave a wrong residue" : "was halted by an error");
 	if(selfTest) {
 		/* Always print a one-glance summary, pass or fail. Without it the only record of a radix set
 		having been skipped is a line buried thousands of lines up in the log, which is how e.g. the
@@ -5520,7 +5599,7 @@ Can expand as needed to cover other options as the need arises.
 */
 uint64	parse_cmd_args_get_shift_value(void)
 {
-	uint64	i64arg = -1ull;	// 0 is a valid value, so init = -1 (= 0xfff...fff in unsigned form)
+	uint64	i64arg = selftest_default_shift;	// 0 is a valid value, so "unset" is -1 (= 0xfff...fff in unsigned form), unless -stress-test made it 0
 	char	stFlag[STR_MAX_LEN];
 	/******** command-line-argument processing while() loop: ********/
 	int i, nargs = 1;
@@ -7395,4 +7474,3 @@ void write_fft_debug_data(double a[], int jlo, int jhi)
 /*********************/
 
 /*********************/
-
