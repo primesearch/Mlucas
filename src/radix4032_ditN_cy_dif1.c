@@ -128,6 +128,7 @@
 	#else
 		double *r00;
 		double *half_arr;
+		int wts_idx_incr;	// scalar mode only: the worker's copy of wts_idx_incr
 	#endif
 		uint64*sm_ptr;
 		uint32 bjmodnini;
@@ -624,7 +625,11 @@ int radix4032_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[
 		// This is where the value of half_arr_offset comes from
 		half_arr= tmp + 0x02;	/* This table needs 68 vec_dbl for Mersenne-mod, and 3.5*RADIX[avx] | RADIX[sse2] for Fermat-mod */
 	  #else
-		/* cy_r = tmp;	cy_i = tmp+0x7e0; */	tmp += 2*0x7e0;	// RADIX/2 vec_dbl slots for each of cy_r and cy_i carry sub-arrays
+	   #ifndef MULTITHREAD
+		cy_r = tmp;	/* cy_i = tmp+0x7e0; */	// cy_i is not declared in SSE2 mode: Fermat-mod walks off the end of cy_r into the
+											// cy_i half, which the carry-init loop below relies on being contiguous with it
+	   #endif
+										tmp += 2*0x7e0;	// RADIX/2 vec_dbl slots for each of cy_r and cy_i carry sub-arrays
 		max_err = tmp + 0x00;
 		sse2_rnd= tmp + 0x01;	// 0x3f00 += 0xfc0 + 2 => sc_ptr += 0x4ec2
 		// This is where the value of half_arr_offset comes from
@@ -1317,9 +1322,9 @@ int radix4032_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[
 			tdat[ithread].r00      = __r0 + ithread*cslots_in_local_store;
 			tdat[ithread].half_arr = (vec_dbl *)((intptr_t)tdat[ithread].r00 + ((intptr_t)half_arr - (intptr_t)r00));
 		#else
-			// In scalar mode use these 2 ptrs to pass wts_idx_incr and the base/baseinv/etc array-ptrs:
+			// In scalar mode pass wts_idx_incr by value, and use this ptr to pass the base/baseinv/etc array-ptrs:
 			tdat[ithread].r00      = (double *)foo_array;
-			tdat[ithread].half_arr = (double *)&wts_idx_incr;
+			tdat[ithread].wts_idx_incr = wts_idx_incr;
 		#endif	// USE_SSE2
 		}
 
@@ -3133,8 +3138,8 @@ void radix4032_dit_pass1(double a[], int n)
 
 	#else
 
-		// In scalar mode use these 2 ptrs to pass wts_idx_incr and the base/baseinv/etc array-ptrs:
-		wts_idx_incr = *(int *)thread_arg->half_arr;
+		// In scalar mode pass wts_idx_incr by value, and use this ptr to pass the base/baseinv/etc array-ptrs:
+		wts_idx_incr = thread_arg->wts_idx_incr;
 		base      = (double *)thread_arg->r00;
 		baseinv   = base + 2;
 		wt_arr    = base + 4;

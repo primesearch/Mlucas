@@ -180,13 +180,13 @@ ATTR_NO_ASAN int radix352_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits,
 	// But fixed-incr too restrictive here, so 'divide 22|44|88 into pieces' via increment-array whose elts sum to 22|44|88:
 	const int *incr,*inc_arr;
   #ifdef USE_AVX512	// Have no specialized HIACC carry macro in AVX-512 and ARMv8 SIMD, so these get an "goes to 11" in LOACC mode via an incr_hiacc[] array:
-	const int incr_long[] = {11,11}, incr_med[] = {6,5,6,5}, incr_short[] = {4,3,4,4,3,4}, incr_hiacc[] = {2,2,2,2,2,2,2,2,2,2,2};
+	const int incr_long[] = {6,5,6,5}, incr_med[] = {6,5,6,5}, incr_short[] = {4,3,4,4,3,4}, incr_hiacc[] = {2,2,2,2,2,2,2,2,2,2,2};
   #elif defined(USE_AVX)
-	const int incr_long[] = {11,11,11,11}, incr_med[] = {6,5,6,5,6,5,6,5}, incr_short[] = {4,4,4,4,4,4,4,4,4,4,4}, incr_hiacc[] = {0};
+	const int incr_long[] = {6,5,6,5,6,5,6,5}, incr_med[] = {6,5,6,5,6,5,6,5}, incr_short[] = {4,4,4,4,4,4,4,4,4,4,4}, incr_hiacc[] = {0};
   #elif defined(USE_ARM_V8_SIMD)
-	const int incr_long[] = {11,11,11,11,11,11,11,11}, incr_med[] = {6,5,6,5,6,5,6,5,6,5,6,5,6,5,6,5}, incr_short[] = {4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4}, incr_hiacc[] = {2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2};
+	const int incr_long[] = {6,5,6,5,6,5,6,5,6,5,6,5,6,5,6,5}, incr_med[] = {6,5,6,5,6,5,6,5,6,5,6,5,6,5,6,5}, incr_short[] = {4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4}, incr_hiacc[] = {2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2};
   #else
-	const int incr_long[] = {11,11,11,11,11,11,11,11}, incr_med[] = {6,5,6,5,6,5,6,5,6,5,6,5,6,5,6,5}, incr_short[] = {4,3,4,4,3,4,4,3,4,4,3,4,4,3,4,4,3,4,4,3,4,4,3,4}, incr_hiacc[] = {0};
+	const int incr_long[] = {6,5,6,5,6,5,6,5,6,5,6,5,6,5,6,5}, incr_med[] = {6,5,6,5,6,5,6,5,6,5,6,5,6,5,6,5}, incr_short[] = {4,3,4,4,3,4,4,3,4,4,3,4,4,3,4,4,3,4,4,3,4,4,3,4}, incr_hiacc[] = {0};
   #endif
 	// Allows cy-macro error data to be used to fiddle incr on the fly to a smaller, safer value if necessary
 	if(USE_SHORT_CY_CHAIN == 0)
@@ -2826,13 +2826,13 @@ void radix352_dit_pass1(double a[], int n)
 	#ifdef USE_SSE2
 		const int *incr,*inc_arr;
 	  #ifdef USE_AVX512	// Have no specialized HIACC carry macro in AVX-512 and ARMv8 SIMD, so these get an "goes to 11" in LOACC mode via an incr_hiacc[] array:
-		const int incr_long[] = {11,11}, incr_med[] = {6,5,6,5}, incr_short[] = {4,3,4,4,3,4}, incr_hiacc[] = {2,2,2,2,2,2,2,2,2,2,2};
+		const int incr_long[] = {6,5,6,5}, incr_med[] = {6,5,6,5}, incr_short[] = {4,3,4,4,3,4}, incr_hiacc[] = {2,2,2,2,2,2,2,2,2,2,2};
 	  #elif defined(USE_AVX)
-		const int incr_long[] = {11,11,11,11}, incr_med[] = {6,5,6,5,6,5,6,5}, incr_short[] = {4,4,4,4,4,4,4,4,4,4,4}, incr_hiacc[] = {0};
+		const int incr_long[] = {6,5,6,5,6,5,6,5}, incr_med[] = {6,5,6,5,6,5,6,5}, incr_short[] = {4,4,4,4,4,4,4,4,4,4,4}, incr_hiacc[] = {0};
 	  #elif defined(USE_ARM_V8_SIMD)
-		const int incr_long[] = {11,11,11,11,11,11,11,11}, incr_med[] = {6,5,6,5,6,5,6,5,6,5,6,5,6,5,6,5}, incr_short[] = {4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4}, incr_hiacc[] = {2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2};
+		const int incr_long[] = {6,5,6,5,6,5,6,5,6,5,6,5,6,5,6,5}, incr_med[] = {6,5,6,5,6,5,6,5,6,5,6,5,6,5,6,5}, incr_short[] = {4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4}, incr_hiacc[] = {2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2};
 	  #else
-		const int incr_long[] = {11,11,11,11,11,11,11,11}, incr_med[] = {6,5,6,5,6,5,6,5,6,5,6,5,6,5,6,5}, incr_short[] = {4,3,4,4,3,4,4,3,4,4,3,4,4,3,4,4,3,4,4,3,4,4,3,4}, incr_hiacc[] = {0};
+		const int incr_long[] = {6,5,6,5,6,5,6,5,6,5,6,5,6,5,6,5}, incr_med[] = {6,5,6,5,6,5,6,5,6,5,6,5,6,5,6,5}, incr_short[] = {4,3,4,4,3,4,4,3,4,4,3,4,4,3,4,4,3,4,4,3,4,4,3,4}, incr_hiacc[] = {0};
 	  #endif
 		// Allows cy-macro error data to be used to fiddle incr on the fly to a smaller, safer value if necessary
 		if(USE_SHORT_CY_CHAIN == 0)

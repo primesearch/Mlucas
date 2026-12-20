@@ -156,6 +156,7 @@
 	#else
 		double *r00;
 		double *half_arr;
+		int wts_idx_incr;	// scalar mode only: the worker's copy of wts_idx_incr
 	#endif
 		uint64*sm_ptr;
 		uint32 bjmodnini;
@@ -226,13 +227,13 @@ int radix224_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[]
 	// But fixed-incr too restrictive here, so 'divide 14|28|56 into pieces' via increment-array whose elts sum to 14|28|56:
 	const int *incr,*inc_arr = 0x0;	// Fermat-mod only uses inc_arr in AVX+ mode, init = 0 to quiet 'uninit' warnings.
   #ifdef USE_AVX512	// Have no specialized HIACC carry macro in AVX-512 and ARMv8 SIMD, so these get an "goes to 11" in LOACC mode via an incr_hiacc[] array:
-	const int incr_long[] = {14}, incr_med[] = {7,7}, incr_short[] = {3,4,3,4}, incr_hiacc[] = {2,2,3,2,2,3};
+	const int incr_long[] = {7,7}, incr_med[] = {7,7}, incr_short[] = {3,4,3,4}, incr_hiacc[] = {2,2,3,2,2,3};
   #elif defined(USE_AVX)
-	const int incr_long[] = {14,14}, incr_med[] = {7,7,7,7}, incr_short[] = {3,4,3,4,3,4,3,4}, incr_hiacc[] = {0};
+	const int incr_long[] = {7,7,7,7}, incr_med[] = {7,7,7,7}, incr_short[] = {3,4,3,4,3,4,3,4}, incr_hiacc[] = {0};
   #elif defined(USE_ARM_V8_SIMD)
-	const int incr_long[] = {14,14,14,14}, incr_med[] = {7,7,7,7,7,7,7,7}, incr_short[] = {5,4,5,5,4,5,5,4,5,5,4,5}, incr_hiacc[] = {2,2,3,2,2,3,2,2,3,2,2,3,2,2,3,2,2,3,2,2,3,2,2,3};
+	const int incr_long[] = {7,7,7,7,7,7,7,7}, incr_med[] = {7,7,7,7,7,7,7,7}, incr_short[] = {5,4,5,5,4,5,5,4,5,5,4,5}, incr_hiacc[] = {2,2,3,2,2,3,2,2,3,2,2,3,2,2,3,2,2,3,2,2,3,2,2,3};
   #else
-	const int incr_long[] = {14,14,14,14}, incr_med[] = {7,7,7,7,7,7,7,7}, incr_short[] = {3,4,3,4,3,4,3,4,3,4,3,4,3,4,3,4}, incr_hiacc[] = {0};
+	const int incr_long[] = {7,7,7,7,7,7,7,7}, incr_med[] = {7,7,7,7,7,7,7,7}, incr_short[] = {3,4,3,4,3,4,3,4,3,4,3,4,3,4,3,4}, incr_hiacc[] = {0};
   #endif
 	// Fermat-mod: For AVX+, define carry-subchain length in terms of 2^nfold subchains:
   #ifdef USE_AVX512
@@ -1976,9 +1977,9 @@ int radix224_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[]
 			tdat[ithread].r00      = __r0 + ithread*cslots_in_local_store;
 			tdat[ithread].half_arr = (vec_dbl *)((intptr_t)tdat[ithread].r00 + ((intptr_t)half_arr - (intptr_t)r00));
 		#else
-			// In scalar mode use these 2 ptrs to pass wts_idx_incr and the base/baseinv/etc array-ptrs:
+			// In scalar mode pass wts_idx_incr by value, and use this ptr to pass the base/baseinv/etc array-ptrs:
 			tdat[ithread].r00      = (double *)foo_array;
-			tdat[ithread].half_arr = (double *)&wts_idx_incr;
+			tdat[ithread].wts_idx_incr = wts_idx_incr;
 		#endif	// USE_SSE2
 		}
 
@@ -3479,13 +3480,13 @@ void radix224_dit_pass1(double a[], int n)
 		// But fixed-incr too restrictive here, so 'divide 14|28|56 into pieces' via increment-array whose elts sum to 14|28|56:
 		const int *incr,*inc_arr = 0x0;	// Fermat-mod only uses inc_arr in AVX+ mode, init = 0 to quiet 'uninit' warnings.
 	  #ifdef USE_AVX512	// Have no specialized HIACC carry macro in AVX-512 and ARMv8 SIMD, so these get an "goes to 11" in LOACC mode via an incr_hiacc[] array:
-		const int incr_long[] = {14}, incr_med[] = {7,7}, incr_short[] = {3,4,3,4}, incr_hiacc[] = {2,2,3,2,2,3};
+		const int incr_long[] = {7,7}, incr_med[] = {7,7}, incr_short[] = {3,4,3,4}, incr_hiacc[] = {2,2,3,2,2,3};
 	  #elif defined(USE_AVX)
-		const int incr_long[] = {14,14}, incr_med[] = {7,7,7,7}, incr_short[] = {3,4,3,4,3,4,3,4}, incr_hiacc[] = {0};
+		const int incr_long[] = {7,7,7,7}, incr_med[] = {7,7,7,7}, incr_short[] = {3,4,3,4,3,4,3,4}, incr_hiacc[] = {0};
 	  #elif defined(USE_ARM_V8_SIMD)
-		const int incr_long[] = {14,14,14,14}, incr_med[] = {7,7,7,7,7,7,7,7}, incr_short[] = {5,4,5,5,4,5,5,4,5,5,4,5}, incr_hiacc[] = {2,2,3,2,2,3,2,2,3,2,2,3,2,2,3,2,2,3,2,2,3,2,2,3};
+		const int incr_long[] = {7,7,7,7,7,7,7,7}, incr_med[] = {7,7,7,7,7,7,7,7}, incr_short[] = {5,4,5,5,4,5,5,4,5,5,4,5}, incr_hiacc[] = {2,2,3,2,2,3,2,2,3,2,2,3,2,2,3,2,2,3,2,2,3,2,2,3};
 	  #else
-		const int incr_long[] = {14,14,14,14}, incr_med[] = {7,7,7,7,7,7,7,7}, incr_short[] = {3,4,3,4,3,4,3,4,3,4,3,4,3,4,3,4}, incr_hiacc[] = {0};
+		const int incr_long[] = {7,7,7,7,7,7,7,7}, incr_med[] = {7,7,7,7,7,7,7,7}, incr_short[] = {3,4,3,4,3,4,3,4,3,4,3,4,3,4,3,4}, incr_hiacc[] = {0};
 	  #endif
 		// Fermat-mod: For AVX+, define carry-subchain length in terms of 2^nfold subchains:
 	  #ifdef USE_AVX512
@@ -4285,8 +4286,8 @@ void radix224_dit_pass1(double a[], int n)
 
 	#else
 
-		// In scalar mode use these 2 ptrs to pass wts_idx_incr and the base/baseinv/etc array-ptrs:
-		wts_idx_incr = *(int *)thread_arg->half_arr;
+		// In scalar mode pass wts_idx_incr by value, and use this ptr to pass the base/baseinv/etc array-ptrs:
+		wts_idx_incr = thread_arg->wts_idx_incr;
 		base      = (double *)thread_arg->r00;
 		baseinv   = base + 2;
 		wt_arr    = base + 4;

@@ -94,12 +94,18 @@ uint192 twopmmodq192(uint192 p, uint192 q)
 	}
 	// Extract leftmost 8 bits of (p - 192); if > 192, use leftmost 7 instead:
 	x.d0 = 192ull; x.d1 = x.d2 = 0ull; SUB192(p,x,pshift); j = leadz192(pshift);
-	LSHIFT192(pshift,j,x);	leadb = x.d2 >> 56;	// leadb = (pshift<<j) >> 57; no (pshift = ~pshift) step in positive-power algorithm!
-	if(leadb > 192) {
-		start_index = 192-7-j;
-		leadb >>= 1;
+	if(j > 184) {	// pshift < 128, i.e. fewer than 8 significant bits: the 8-bit extraction below would
+					// left-pad pshift with zeros (leadb != pshift) and underflow the unsigned start_index,
+					// leaving 0 loop passes and returning the seed. Use all of pshift as the lead chunk:
+		leadb = (uint32)pshift.d0;	start_index = 0;
 	} else {
-		start_index = 192-8-j;
+		LSHIFT192(pshift,j,x);	leadb = x.d2 >> 56;	// leadb = (pshift<<j) >> 57; no (pshift = ~pshift) step in positive-power algorithm!
+		if(leadb > 192) {
+			start_index = 192-7-j;
+			leadb >>= 1;
+		} else {
+			start_index = 192-8-j;
+		}
 	}
 #if FAC_DEBUG
 	if(dbg) {
@@ -137,7 +143,9 @@ uint192 twopmmodq192(uint192 p, uint192 q)
 	if(leadb == 192)
 		x = rsqr;
 	else {
-		x.d0 = 1ull; LSHIFT192(x,leadb,x);	// x <<= leadb;
+		// x holds (2 - q*qinv) scratch from the Newton iteration above, whose high words are
+		// nonzero; must zero them before seeding with 2^leadb, else leadb < 64 shifts in garbage:
+		x.d0 = 1ull; x.d1 = x.d2 = 0ull;	LSHIFT192(x,leadb,x);	// x <<= leadb;
 		MONT_MUL192(x,rsqr, q,qinv, x);	// x*R (mod q) = MONT_MUL(x,R^2 (mod q),q,qinv)
  	}
 
@@ -206,8 +214,8 @@ uint192 twopmodq192(uint192 p, uint192 q)
 	 int32 j;	/* This needs to be signed because of the LR binary exponentiation. */
 	uint64 lead8, lo64;
 	uint192 qhalf, qinv, x, lo, hi;
-	static uint192 psave = {{0ull,0ull,0ull}}, pshift;
-	static uint32 start_index, zshift, first_entry = TRUE;
+	static THREAD_LOCAL uint192 psave = {{0ull,0ull,0ull}}, pshift;
+	static THREAD_LOCAL uint32 start_index, zshift, first_entry = TRUE;
 	uint32 FERMAT;
 	if(p.d2 != 0ull)
 		FERMAT = isPow2_64(p.d2) && (p.d1 == 0ull) && (p.d0 == 0ull);
@@ -469,8 +477,8 @@ uint64 twopmodq192_q4(const uint64 *p_in, uint64 k0, uint64 k1, uint64 k2, uint6
 			, lo0, lo1, lo2, lo3
 			, hi0, hi1, hi2, hi3;
 	uint192 x;
-	static uint192 psave = {{0ull,0ull,0ull}}, pshift;
-	static uint32 start_index, zshift, first_entry = TRUE;
+	static THREAD_LOCAL uint192 psave = {{0ull,0ull,0ull}}, pshift;
+	static THREAD_LOCAL uint32 start_index, zshift, first_entry = TRUE;
 
 	p.d0 = p_in[0]; p.d1 = p_in[1]; p.d2 = p_in[2];
 	uint32 FERMAT;
@@ -893,9 +901,9 @@ uint64 twopmodq192_q4_qmmp(uint64 *p_in, uint64 k0, uint64 k1, uint64 k2, uint64
 			, lo0, lo1, lo2, lo3
 			, hi0, hi1, hi2, hi3;
 	uint192 x;
-	static uint64 mmpsave;
-	static uint192 psave = {{0ull,0ull,0ull}}, pshift;
-	static uint32 start_index, zshift, first_entry = TRUE;
+	static THREAD_LOCAL uint64 mmpsave;
+	static THREAD_LOCAL uint192 psave = {{0ull,0ull,0ull}}, pshift;
+	static THREAD_LOCAL uint32 start_index, zshift, first_entry = TRUE;
 
 #if FAC_DEBUG
 //	if(dbg) { printf("k0-3 = %u %u %u %u\n", k0,k1,k2,k3); exit(0); }
@@ -1147,8 +1155,8 @@ uint64 twopmodq192_q8(uint64 *p_in, uint64 k0, uint64 k1, uint64 k2, uint64 k3, 
 			, lo0, lo1, lo2, lo3, lo4, lo5, lo6, lo7
 			, hi0, hi1, hi2, hi3, hi4, hi5, hi6, hi7;
 	uint192 x;
-	static uint192 psave = {{0ull,0ull,0ull}}, pshift;
-	static uint32 start_index, zshift, first_entry = TRUE;
+	static THREAD_LOCAL uint192 psave = {{0ull,0ull,0ull}}, pshift;
+	static THREAD_LOCAL uint32 start_index, zshift, first_entry = TRUE;
 
 	p.d0 = p_in[0]; p.d1 = p_in[1]; p.d2 = p_in[2];
 	uint32 FERMAT;

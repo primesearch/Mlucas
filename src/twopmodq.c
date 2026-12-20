@@ -1224,12 +1224,18 @@ uint64 twopmmodq64(uint64 p, uint64 q)
 	qhalf  = q>>1;	/* = (q-1)/2, since q odd. */
 	// Extract leftmost 7 bits of (p - 64); if > 64, use leftmost 6 instead:
 	pshift = p - 64;	j = leadz64(pshift);
-	leadb = (pshift<<j) >> 57;	// No (pshift = ~pshift) step in positive-power algorithm!
-	if(leadb > 64) {
-		start_index = 58-j;
-		leadb >>= 1;
+	if(j > 57) {	// pshift < 64, i.e. fewer than 7 significant bits: the 7-bit extraction below would
+					// left-pad pshift with zeros (leadb != pshift) and underflow the unsigned start_index,
+					// leaving 0 loop passes and returning the seed. Use all of pshift as the lead chunk:
+		leadb = pshift;	start_index = 0;
 	} else {
-		start_index = 57-j;
+		leadb = (pshift<<j) >> 57;	// No (pshift = ~pshift) step in positive-power algorithm!
+		if(leadb > 64) {
+			start_index = 58-j;
+			leadb >>= 1;
+		} else {
+			start_index = 57-j;
+		}
 	}
 	/* q must be odd for Montgomery-style modmul to work: */
 	ASSERT((q & 0x1) && (q > 1), "q must be odd > 1!");
@@ -1343,8 +1349,14 @@ void twopmmodq64_q4(uint64 p, uint64 *i0, uint64 *i1, uint64 *i2, uint64 *i3, ui
 	uint32 leadb, start_index;
 
 	// Extract leftmost 6 bits of p and subtract from 64:
-	leadb = (p<<j) >> 58;
-	start_index = 58-j;
+	if(j > 58) {	// p < 32, i.e. fewer than 6 significant bits: the 6-bit extraction below would
+					// left-pad p with zeros (leadb != p) and underflow the unsigned start_index,
+					// leaving 0 loop passes and returning the seed. Use all of p as the lead chunk:
+		leadb = p;	start_index = 0;
+	} else {
+		leadb = (p<<j) >> 58;
+		start_index = 58-j;
+	}
 
 	/* q must be odd for Montgomery-style modmul to work: */
 	ASSERT(q1 > 1 && q1 > 1 && q2 > 1 && q3 > 1 , "modulus must be > 1!");
@@ -1526,7 +1538,10 @@ void twopmmodq64_q4(uint64 p, uint64 *i0, uint64 *i1, uint64 *i2, uint64 *i3, ui
 		"movq	%%r13,%[__x1]	\n\t"\
 		"movq	%%r14,%[__x2]	\n\t"\
 		"movq	%%r15,%[__x3]	\n\t"\
-		:	/* outputs: none */\
+		: [__x0] "+m" (x0)	/* outputs: the template stores into these */\
+		 ,[__x1] "+m" (x1)\
+		 ,[__x2] "+m" (x2)\
+		 ,[__x3] "+m" (x3)\
 		: [__q0] "m" (q0)	/* All inputs from memory addresses here */\
 		 ,[__q1] "m" (q1)	\
 		 ,[__q2] "m" (q2)	\
@@ -1535,10 +1550,6 @@ void twopmmodq64_q4(uint64 p, uint64 *i0, uint64 *i1, uint64 *i2, uint64 *i3, ui
 		 ,[__qinv1] "m" (qinv1)	\
 		 ,[__qinv2] "m" (qinv2)	\
 		 ,[__qinv3] "m" (qinv3)	\
-		 ,[__x0] "m" (x0)	\
-		 ,[__x1] "m" (x1)	\
-		 ,[__x2] "m" (x2)	\
-		 ,[__x3] "m" (x3)	\
 		 ,[__p] "m" (p)	\
 		 ,[__j] "m" (j)	/* Only need this if debug and explicit loop enabled, but try with/sans for each version of the asm, pivk faster one. */\
 		 ,[__start_index] "m" (start_index)	\

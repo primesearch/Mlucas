@@ -62,6 +62,24 @@ the asm itself is unchanged, so run-time performance of normal builds is unaffec
 	#define ATTR_NO_ASAN
 #endif
 
+/* ThreadSanitizer inserts calls to its runtime (__tsan_read4 etc.) into C code, including the C code between
+consecutive asm statements. Some routines (e.g. twopmodq78_3WORD_DOUBLE_q4/q8/q16) carry live values in xmm/ymm
+registers from one asm statement to the next. Clang keeps such values in place across those calls when they are
+bound to register-variable operands, but gcc does not save a local register variable across a call, so the runtime
+call can overwrite them and the routine returns a wrong result. Suppress TSan instrumentation in those routines:
+the macro is empty unless building with -fsanitize=thread, so normal builds are unaffected. */
+#if defined(__SANITIZE_THREAD__)
+	#define ATTR_NO_TSAN	__attribute__((no_sanitize_thread))
+#elif defined(__has_feature)
+	#if __has_feature(thread_sanitizer)	/* Clang: no __SANITIZE_THREAD__ predefine */
+		#define ATTR_NO_TSAN	__attribute__((no_sanitize("thread")))
+	#else
+		#define ATTR_NO_TSAN
+	#endif
+#else
+	#define ATTR_NO_TSAN
+#endif
+
 #undef  EWM_DEBUG
 #define EWM_DEBUG		0	/* Set = 1 to turn on various debugging diagnostics, especially DBG_ASSERT, defined in util.c . */
 

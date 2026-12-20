@@ -744,8 +744,8 @@ uint64 twopmodq78_3WORD_DOUBLE(uint64 p, uint64 k)
 	uint64 lead7, hi64;
 	uint96 q, qhalf, qinv, x, lo;
 	uint192 prod192;
-	static uint64 psave = 0, pshift;
-	static uint32 start_index, zshift, first_entry = TRUE;
+	static THREAD_LOCAL uint64 psave = 0, pshift;
+	static THREAD_LOCAL uint32 start_index, zshift, first_entry = TRUE;
 	double fq0, fq1, fq2;
 	double fqinv0, fqinv1, fqinv2;
 	double fx0, fx1, fx2;
@@ -1089,8 +1089,8 @@ if(~pshift != p+78) {
 		uint64 lead7, tmp0, tmp1, r;
 		uint96 q0, q1, qinv0, qinv1, qhalf0, qhalf1, x0, x1, lo0, lo1;
 		uint192 prod192;
-		static uint64 psave = 0, pshift;
-		static uint32 start_index, zshift;
+		static THREAD_LOCAL uint64 psave = 0, pshift;
+		static THREAD_LOCAL uint32 start_index, zshift;
 	#ifdef USE_SSE2
 		static uint32 first_entry = TRUE;
 	#endif
@@ -1101,7 +1101,8 @@ if(~pshift != p+78) {
 		const double crnd = 3.0*0x4000000*0x2000000;
 		const uint64 ihalf = 0x3FDfffffffffffffull;	/* Bitfield storing 0.5*(1-epsilon) in IEEE64 format */
 		static int max_threads = 1;	// Default local-array-init is for just a single thread ... caller can re-init for > 1 threads later, if desired.
-		static double *sc_arr = 0x0, *sc_ptr;
+		static double *sc_arr = 0x0;
+		static THREAD_LOCAL double *sc_ptr;
 		double dtmp;
 	  #ifdef MULTITHREAD
 		vec_dbl *tmp;
@@ -1918,7 +1919,7 @@ if(~pshift != p+78) {
 	}
 
 	/*** 4-trial-factor version ***/
-	uint64 twopmodq78_3WORD_DOUBLE_q4(uint64 p, uint64 k0, uint64 k1, uint64 k2, uint64 k3
+	ATTR_NO_TSAN uint64 twopmodq78_3WORD_DOUBLE_q4(uint64 p, uint64 k0, uint64 k1, uint64 k2, uint64 k3
 			, int init_sse2, int thr_id
 	)
 	{
@@ -1933,8 +1934,8 @@ if(~pshift != p+78) {
 			 , q2, qinv2, qhalf2, x2, lo2
 			 , q3, qinv3, qhalf3, x3, lo3;
 		uint192 prod192;
-		static uint64 psave = 0, pshift;
-		static uint32 start_index, zshift;
+		static THREAD_LOCAL uint64 psave = 0, pshift;
+		static THREAD_LOCAL uint32 start_index, zshift;
 	#ifdef USE_SSE2
 		static uint32 first_entry = TRUE;
 	#endif
@@ -1945,8 +1946,18 @@ if(~pshift != p+78) {
 		const double crnd = 3.0*0x4000000*0x2000000;
 		const uint64 ihalf = 0x3FDfffffffffffffull;	/* Bitfield storing 0.5*(1-epsilon) in IEEE64 format */
 		static int max_threads = 1;	// Default local-array-init is for just a single thread ... caller can re-init for > 1 threads later, if desired.
-		static double *sc_arr = 0x0, *sc_ptr;
+		static double *sc_arr = 0x0;
+		static THREAD_LOCAL double *sc_ptr;
 		double dtmp;
+	  #if OS_BITS == 64 && !defined(USE_ARM_V8_SIMD)
+		/* x = fx0,1,2 (f,g columns) and hx0,1,2 (h,i columns), carried from one asm statement to the next in xmm0,2,4
+		and xmm8,10,12. Declaring them as asm operands bound to those registers, rather than just leaving them there,
+		tells the compiler they are live between the statements: the code in between - the loop control, and in a
+		-fsanitize=thread build calls to the TSan runtime - may otherwise reuse those registers and corrupt x. */
+		typedef double x78_pair __attribute__((vector_size(16)));
+		register x78_pair xfg0 __asm__("xmm0"), xfg1 __asm__("xmm2"), xfg2 __asm__("xmm4"),
+		                  xhi0 __asm__("xmm8"), xhi1 __asm__("xmm10"), xhi2 __asm__("xmm12");
+	  #endif
 	  #ifdef MULTITHREAD
 		vec_dbl *tmp;
 		static double *__r0;	// Base address for discrete per-thread local stores ...
@@ -2402,9 +2413,9 @@ if(~pshift != p+78) {
 			"movaps	    (%%rax),%%xmm0	\n\t	movaps	0x10(%%rax),%%xmm8	\n\t"\
 			"movaps	0x20(%%rax),%%xmm2	\n\t	movaps	0x30(%%rax),%%xmm10	\n\t"\
 			"movaps	0x40(%%rax),%%xmm4	\n\t	movaps	0x50(%%rax),%%xmm12	\n\t"\
-			:				/* outputs: none */\
+			: "=x" (xfg0), "=x" (xfg1), "=x" (xfg2), "=x" (xhi0), "=x" (xhi1), "=x" (xhi2)	/* x, for the loop below */\
 			: [__fx0] "m" (fx0)		/* All inputs from memory addresses here */\
-			: "cc","memory","rax","xmm0","xmm2","xmm4","xmm8","xmm10","xmm12"	/* Clobbered registers */\
+			: "cc","memory","rax"	/* Clobbered registers */\
 		);
 
 		#endif
@@ -2949,7 +2960,7 @@ if(~pshift != p+78) {
 
 			for(j = start_index-2; j >= 0; j--)
 			{
-				SSE2_twopmodq78_modmul_q4(fq0,pshift,j);
+				SSE2_twopmodq78_modmul_q4(fq0,pshift,j, xfg0,xfg1,xfg2,xhi0,xhi1,xhi2);
 			}	/* for(j...) */
 
 		  #endif	/* ASM_LOOP */
@@ -2960,8 +2971,8 @@ if(~pshift != p+78) {
 				"movaps	%%xmm2,0x20(%%rax)	\n\t	movaps	%%xmm10,0x30(%%rax)	\n\t"\
 				"movaps	%%xmm4,0x40(%%rax)	\n\t	movaps	%%xmm12,0x50(%%rax)	\n\t"\
 				:				/* outputs: none */\
-				: [__fx0] "m" (fx0)		/* All inputs from memory addresses here */\
-				: "cc","memory","rax","xmm0","xmm2","xmm4","xmm8","xmm10","xmm12"	/* Clobbered registers */\
+				: [__fx0] "m" (fx0), "x" (xfg0), "x" (xfg1), "x" (xfg2), "x" (xhi0), "x" (xhi1), "x" (xhi2)	/* x, from the loop above */\
+				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 
 		#endif	/* OS_BITS = 32 / 64 ? */
@@ -3017,8 +3028,8 @@ if(~pshift != p+78) {
 			, qinv2, qhalf2, x2, lo2
 			, qinv3, qhalf3, x3, lo3;
 		uint192 prod192;
-		static uint64 psave = 0, pshift;
-		static uint32 start_index, zshift, first_entry = TRUE;
+		static THREAD_LOCAL uint64 psave = 0, pshift;
+		static THREAD_LOCAL uint32 start_index, zshift, first_entry = TRUE;
 		double fq0,fq1,fq2, fqinv0,fqinv1,fqinv2, fx0,fx1,fx2, flo0,flo1,flo2, fhi0,fhi1,fhi2;
 		double gq0,gq1,gq2, gqinv0,gqinv1,gqinv2, gx0,gx1,gx2, glo0,glo1,glo2, ghi0,ghi1,ghi2;
 		double hq0,hq1,hq2, hqinv0,hqinv1,hqinv2, hx0,hx1,hx2, hlo0,hlo1,hlo2, hhi0,hhi1,hhi2;
@@ -3332,7 +3343,7 @@ if(~pshift != p+78) {
 			// Set = 0 here to enable hybrid (SSE2-mode only)
 
 		// AVX/8-input analog of twopmodq78_3WORD_DOUBLE_q4 :
-		uint64 twopmodq78_3WORD_DOUBLE_q8(uint64 p, uint64 k[], int init_sse2, int thr_id)
+		ATTR_NO_TSAN uint64 twopmodq78_3WORD_DOUBLE_q8(uint64 p, uint64 k[], int init_sse2, int thr_id)
 		{
 			const char func[] = "twopmodq78_3WORD_DOUBLE_q8 [AVX]";
 			 int32 j;	/* This needs to be signed because of the LR binary exponentiation. */
@@ -3354,12 +3365,14 @@ if(~pshift != p+78) {
 				 , q6, qinv6, qhalf6, x6, lo6
 				 , q7, qinv7, qhalf7, x7, lo7;
 			uint192 prod192;
-			static uint64 psave = 0, pshift;
-			static uint32 start_index, zshift, first_entry = TRUE;
+			static THREAD_LOCAL uint64 psave = 0, pshift;
+			static THREAD_LOCAL uint32 start_index, zshift;
+			static uint32 first_entry = TRUE;
 			uint32 FERMAT = isPow2_64(p)<<1;	// *2 is b/c need to add 2 to the usual Mers-mod residue in the Fermat case
 
 			static int max_threads = 1;	// Default local-array-init is for just a single thread ... caller can re-init for > 1 threads later, if desired.
-			static double *sc_arr = 0x0, *sc_ptr;
+			static double *sc_arr = 0x0;
+			static THREAD_LOCAL double *sc_ptr;
 		  #ifdef MULTITHREAD
 			static double *__r0;	// Base address for discrete per-thread local stores ...
 									// *NOTE*: more convenient to use double* rather than vec_dbl* here
@@ -3375,6 +3388,15 @@ if(~pshift != p+78) {
 				, *gq0,*gq1,*gq2/* ,*gqhi52 */, *gqinv0,*gqinv1,*gqinv2, *gx0,*gx1,*gx2
 				, *hq0,*hq1,*hq2/* ,*hqhi52 */, *hqinv0,*hqinv1,*hqinv2, *hx0,*hx1,*hx2
 				, *two26f, *two26i, *two13i;
+		  /* x, carried between the asm statements in these registers - see the x78r<N> comment at the top of twopmodq80.h: */
+		  #ifdef USE_AVX
+			typedef double x78_vec __attribute__((vector_size(32)));
+			register x78_vec x78r0 __asm__(X78_YMM(0)), x78r2 __asm__(X78_YMM(2)), x78r4 __asm__(X78_YMM(4)), x78r8 __asm__(X78_YMM(8)), x78r10 __asm__(X78_YMM(10)), x78r12 __asm__(X78_YMM(12));
+		  #else
+			typedef double x78_vec __attribute__((vector_size(16)));
+			register x78_vec x78r0 __asm__("xmm0"), x78r1 __asm__("xmm1"), x78r2 __asm__("xmm2"), x78r4 __asm__("xmm4"), x78r5 __asm__("xmm5"), x78r6 __asm__("xmm6"),
+			                 x78r8 __asm__("xmm8"), x78r9 __asm__("xmm9"), x78r10 __asm__("xmm10"), x78r12 __asm__("xmm12"), x78r13 __asm__("xmm13"), x78r14 __asm__("xmm14");
+		  #endif
 
 			if(p != psave)
 			{
@@ -3817,9 +3839,9 @@ if(~pshift != p+78) {
 				"vmovaps	    (%%rax),%%ymm0	\n\t	vmovaps	0x20(%%rax),%%ymm8	\n\t"\
 				"vmovaps	0x40(%%rax),%%ymm2	\n\t	vmovaps	0x60(%%rax),%%ymm10	\n\t"\
 				"vmovaps	0x80(%%rax),%%ymm4	\n\t	vmovaps	0xa0(%%rax),%%ymm12	\n\t"\
-				:				/* outputs: none */\
+				: "=x" (x78r0), "=x" (x78r2), "=x" (x78r4), "=x" (x78r8), "=x" (x78r10), "=x" (x78r12)	/* x - see the x78r<N> comment at the top of twopmodq80.h */\
 				: [__ax0] "m" (ax0)		/* All inputs from memory addresses here */\
-				: "cc","memory","rax","xmm0","xmm2","xmm4","xmm8","xmm10","xmm12"	/* Clobbered registers */\
+				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 
 		#else	// SSE2:
@@ -3829,9 +3851,9 @@ if(~pshift != p+78) {
 				"movaps	    (%%rax),%%xmm0	\n\t	movaps	0x10(%%rax),%%xmm4	\n\t	movaps	0x20(%%rax),%%xmm8	\n\t	movaps	0x30(%%rax),%%xmm12	\n\t"\
 				"movaps	0x40(%%rax),%%xmm1	\n\t	movaps	0x50(%%rax),%%xmm5	\n\t	movaps	0x60(%%rax),%%xmm9	\n\t	movaps	0x70(%%rax),%%xmm13	\n\t"\
 				"movaps	0x80(%%rax),%%xmm2	\n\t	movaps	0x90(%%rax),%%xmm6	\n\t	movaps	0xa0(%%rax),%%xmm10	\n\t	movaps	0xb0(%%rax),%%xmm14	\n\t"\
-				:					/* outputs: none */\
+				: "=x" (x78r0), "=x" (x78r1), "=x" (x78r2), "=x" (x78r4), "=x" (x78r5), "=x" (x78r6), "=x" (x78r8), "=x" (x78r9), "=x" (x78r10), "=x" (x78r12), "=x" (x78r13), "=x" (x78r14)	/* x - see the x78r<N> comment at the top of twopmodq80.h */\
 				: [__ax0] "m" (ax0)	/* All inputs from memory addresses here */\
-				: "cc","memory","rax","xmm0","xmm1","xmm2","xmm4","xmm5","xmm6","xmm8","xmm9","xmm10","xmm12","xmm13","xmm14"	/* Clobbered registers */\
+				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 
 		#endif
@@ -3862,8 +3884,8 @@ if(~pshift != p+78) {
 				"vmovaps	%%ymm2,0x40(%%rax)	\n\t	vmovaps	%%ymm10,0x60(%%rax)	\n\t"\
 				"vmovaps	%%ymm4,0x80(%%rax)	\n\t	vmovaps	%%ymm12,0xa0(%%rax)	\n\t"\
 				:				/* outputs: none */\
-				: [__ax0] "m" (ax0)		/* All inputs from memory addresses here */\
-				: "cc","memory","rax","xmm0","xmm2","xmm4","xmm8","xmm10","xmm12"	/* Clobbered registers */\
+				: [__ax0] "m" (ax0), "x" (x78r0), "x" (x78r2), "x" (x78r4), "x" (x78r8), "x" (x78r10), "x" (x78r12)	/* x - see the x78r<N> comment at the top of twopmodq80.h */\
+				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 
 		#else	// SSE2:
@@ -3874,8 +3896,8 @@ if(~pshift != p+78) {
 				"movaps	%%xmm1,0x40(%%rax)	\n\t	movaps	%%xmm5,0x50(%%rax)	\n\t	movaps	%%xmm9 ,0x60(%%rax)	\n\t	movaps	%%xmm13,0x70(%%rax)	\n\t"\
 				"movaps	%%xmm2,0x80(%%rax)	\n\t	movaps	%%xmm6,0x90(%%rax)	\n\t	movaps	%%xmm10,0xa0(%%rax)	\n\t	movaps	%%xmm14,0xb0(%%rax)	\n\t"\
 				:					/* outputs: none */\
-				: [__ax0] "m" (ax0)	/* All inputs from memory addresses here */\
-				: "cc","memory","rax","xmm0","xmm1","xmm2","xmm4","xmm5","xmm6","xmm8","xmm9","xmm10","xmm12","xmm13","xmm14"	/* Clobbered registers */\
+				: [__ax0] "m" (ax0), "x" (x78r0), "x" (x78r1), "x" (x78r2), "x" (x78r4), "x" (x78r5), "x" (x78r6), "x" (x78r8), "x" (x78r9), "x" (x78r10), "x" (x78r12), "x" (x78r13), "x" (x78r14)	/* x - see the x78r<N> comment at the top of twopmodq80.h */\
+				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 
 		#endif
@@ -3933,8 +3955,9 @@ if(~pshift != p+78) {
 			const char func[] = "twopmodq78_3WORD_DOUBLE_q8 [SSE2]";
 			 int32 j;	/* This needs to be signed because of the LR binary exponentiation. */
 			uint64 lead7, tmp0, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, r;
-			static uint64 psave = 0, pshift;
-			static uint32 start_index, zshift0,zshift1, first_entry = TRUE;
+			static THREAD_LOCAL uint64 psave = 0, pshift;
+			static THREAD_LOCAL uint32 start_index, zshift0,zshift1;
+			static uint32 first_entry = TRUE;
 			/* Floating-point stuff: */
 			uint32 q32_0, qinv32_0, tmp32_0
 				 , q32_1, qinv32_1, tmp32_1
@@ -3951,7 +3974,7 @@ if(~pshift != p+78) {
 			uint192 prod192;
 			/* Force 128-bit alignment needed for SSE work via the complex type, but also need double-pointer accesses to indivdual TF data: */
 			static vec_dbl *sc_arr = 0x0;
-			static double *sc_ptr;
+			static THREAD_LOCAL double *sc_ptr;
 			static double *fq0,*fq1,*fq2/* ,*fqhi52 */, *fqinv0,*fqinv1,*fqinv2, *fx0,*fx1,*fx2, *flo0,*flo1,*flo2, *fhi0,*fhi1,*fhi2;
 			static double *gq0,*gq1,*gq2/* ,*gqhi52 */, *gqinv0,*gqinv1,*gqinv2, *gx0,*gx1,*gx2, *glo0,*glo1,*glo2, *ghi0,*ghi1,*ghi2;
 			static double *hq0,*hq1,*hq2/* ,*hqhi52 */, *hqinv0,*hqinv1,*hqinv2, *hx0,*hx1,*hx2, *hlo0,*hlo1,*hlo2, *hhi0,*hhi1,*hhi2;
@@ -4840,7 +4863,7 @@ if(~pshift != p+78) {
 	  #ifdef USE_AVX	// Nov 2013: Now that have prototyped 2-TF-input/4-SSE-register modmul macro,
 						// use 8-input all-float SSE2 code as basis for 16-input AVX and AVX2 modpow mode:
 
-		uint64 twopmodq78_3WORD_DOUBLE_q16(uint64 p, uint64 k[], int init_sse2, int thr_id)
+		ATTR_NO_TSAN uint64 twopmodq78_3WORD_DOUBLE_q16(uint64 p, uint64 k[], int init_sse2, int thr_id)
 		{
 		#if FAC_DEBUG
 			int dbg  = (init_sse2 == FALSE) && (p==17715697 && k[0] == 67885719840ull);	// == not =; guard k[] deref against init-mode calls
@@ -4855,14 +4878,16 @@ if(~pshift != p+78) {
 			uint96 tmp96;
 			uint192 prod192;
 		  #endif
-			static uint64 psave = 0, pshift;
-			static uint32 start_index, zshift, first_entry = TRUE;
+			static THREAD_LOCAL uint64 psave = 0, pshift;
+			static THREAD_LOCAL uint32 start_index, zshift;
+			static uint32 first_entry = TRUE;
 		  #ifndef USE_AVX2
 			uint32 FERMAT = isPow2_64(p)<<1;	// *2 is b/c need to add 2 to the usual Mers-mod residue in the Fermat case
 		  #endif
 
 			static int max_threads = 1;	// Default local-array-init is for just a single thread ... caller can re-init for > 1 threads later, if desired.
-			static double *sc_arr = 0x0, *sc_ptr;
+			static double *sc_arr = 0x0;
+			static THREAD_LOCAL double *sc_ptr;
 			double *dptr;
 		  #ifdef USE_AVX2
 			double dtmp;
@@ -4878,6 +4903,10 @@ if(~pshift != p+78) {
 		  #ifndef USE_AVX2
 			double *fx1[16],*fx2[16];
 		  #endif
+			/* x, carried between the asm statements in these registers - see the x78r<N> comment at the top of twopmodq80.h: */
+			typedef double x78_vec __attribute__((vector_size(32)));
+			register x78_vec x78r0 __asm__(X78_YMM(0)), x78r1 __asm__(X78_YMM(1)), x78r2 __asm__(X78_YMM(2)), x78r4 __asm__(X78_YMM(4)), x78r5 __asm__(X78_YMM(5)), x78r6 __asm__(X78_YMM(6)),
+			                 x78r8 __asm__(X78_YMM(8)), x78r9 __asm__(X78_YMM(9)), x78r10 __asm__(X78_YMM(10)), x78r12 __asm__(X78_YMM(12)), x78r13 __asm__(X78_YMM(13)), x78r14 __asm__(X78_YMM(14));
 
 		#if FAC_DEBUG
 			if(dbg) printf("%s with p = %" PRIu64 ", k[] = %" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
@@ -5168,9 +5197,14 @@ if(~pshift != p+78) {
 				"vfmadd132pd %%ymm3,%%ymm0,%%ymm2		\n\t vfmadd132pd %%ymm3,%%ymm4,%%ymm6	\n\t vfmadd132pd %%ymm3,%%ymm8,%%ymm10	\n\t vfmadd132pd %%ymm3,%%ymm12,%%ymm14	\n\t"/* (qinv0 + 2^26*qinv1)*/\
 					"vmovaps	%%ymm2,0x080(%%rax)		\n\t	vmovaps	%%ymm6,0x0a0(%%rax)		\n\t	vmovaps	%%ymm10,0x0c0(%%rax)	\n\t	vmovaps	%%ymm14,0x0e0(%%rax)	\n\t"\
 					"vmovaps	0x100(%%rax),%%ymm2		\n\t	vmovaps	0x120(%%rax),%%ymm6		\n\t	vmovaps	0x140(%%rax),%%ymm10	\n\t	vmovaps	0x160(%%rax),%%ymm14	\n\t"\
+					"movq	%[__fx0],%%rax	\n\t"/* Leave qinv << zshift in fx0[], for SSE2_twopmodq78_modmul_q16_iter1() to load: */\
+					"vmovaps	%%ymm0,     (%%rax)	\n\t	vmovaps	%%ymm4,0x020(%%rax)	\n\t	vmovaps	%%ymm8 ,0x040(%%rax)	\n\t	vmovaps	%%ymm12,0x060(%%rax)	\n\t"\
+					"vmovaps	%%ymm1,0x080(%%rax)	\n\t	vmovaps	%%ymm5,0x0a0(%%rax)	\n\t	vmovaps	%%ymm9 ,0x0c0(%%rax)	\n\t	vmovaps	%%ymm13,0x0e0(%%rax)	\n\t"\
+					"vmovaps	%%ymm2,0x100(%%rax)	\n\t	vmovaps	%%ymm6,0x120(%%rax)	\n\t	vmovaps	%%ymm10,0x140(%%rax)	\n\t	vmovaps	%%ymm14,0x160(%%rax)	\n\t"\
 					:					/* outputs: none */\
 					: [__fqinv0] "m" (dptr)	/* All inputs from memory addresses here */\
 					 ,[__two26f] "m" (two26f)	\
+					 ,[__fx0]	 "m" (fx0[0])	\
 					: "cc","memory","rax","rsi","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6", "xmm8","xmm9","xmm10", "xmm12","xmm13","xmm14"	/* Clobbered registers */\
 				);
 			} else if(zshift < 52) {
@@ -5189,9 +5223,14 @@ if(~pshift != p+78) {
 					"vmovaps	%%ymm1,%%ymm2			\n\t	vmovaps	%%ymm5,%%ymm6			\n\t	vmovaps	%%ymm9,%%ymm10			\n\t	vmovaps	%%ymm13,%%ymm14			\n\t"\
 					"vmovaps	%%ymm0,%%ymm1			\n\t	vmovaps	%%ymm4,%%ymm5			\n\t	vmovaps	%%ymm8,%%ymm9			\n\t	vmovaps	%%ymm12,%%ymm13			\n\t"\
 					"vxorpd		%%ymm0,%%ymm0,%%ymm0	\n\t	vxorpd	%%ymm4,%%ymm4,%%ymm4	\n\t	vxorpd	%%ymm8,%%ymm8,%%ymm8	\n\t	vxorpd	%%ymm12,%%ymm12,%%ymm12	\n\t"\
+					"movq	%[__fx0],%%rax	\n\t"/* Leave qinv << zshift in fx0[], for SSE2_twopmodq78_modmul_q16_iter1() to load: */\
+					"vmovaps	%%ymm0,     (%%rax)	\n\t	vmovaps	%%ymm4,0x020(%%rax)	\n\t	vmovaps	%%ymm8 ,0x040(%%rax)	\n\t	vmovaps	%%ymm12,0x060(%%rax)	\n\t"\
+					"vmovaps	%%ymm1,0x080(%%rax)	\n\t	vmovaps	%%ymm5,0x0a0(%%rax)	\n\t	vmovaps	%%ymm9 ,0x0c0(%%rax)	\n\t	vmovaps	%%ymm13,0x0e0(%%rax)	\n\t"\
+					"vmovaps	%%ymm2,0x100(%%rax)	\n\t	vmovaps	%%ymm6,0x120(%%rax)	\n\t	vmovaps	%%ymm10,0x140(%%rax)	\n\t	vmovaps	%%ymm14,0x160(%%rax)	\n\t"\
 					:					/* outputs: none */\
 					: [__fqinv0] "m" (dptr)	/* All inputs from memory addresses here */\
 					 ,[__two26f] "m" (two26f)	\
+					 ,[__fx0]	 "m" (fx0[0])	\
 					: "cc","memory","rax","rsi","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6", "xmm8","xmm9","xmm10", "xmm12","xmm13","xmm14"	/* Clobbered registers */\
 				);
 			} else if(zshift < 78) {
@@ -5210,9 +5249,14 @@ if(~pshift != p+78) {
 					"vmovaps	%%ymm0,%%ymm2			\n\t	vmovaps	%%ymm4,%%ymm6			\n\t	vmovaps	%%ymm8,%%ymm10			\n\t	vmovaps	%%ymm12,%%ymm14			\n\t"\
 					"vxorpd		%%ymm0,%%ymm0,%%ymm0	\n\t	vxorpd	%%ymm4,%%ymm4,%%ymm4	\n\t	vxorpd	%%ymm8,%%ymm8,%%ymm8	\n\t	vxorpd	%%ymm12,%%ymm12,%%ymm12	\n\t"\
 					"vxorpd		%%ymm1,%%ymm1,%%ymm1	\n\t	vxorpd	%%ymm5,%%ymm5,%%ymm5	\n\t	vxorpd	%%ymm9,%%ymm9,%%ymm9	\n\t	vxorpd	%%ymm13,%%ymm13,%%ymm13	\n\t"\
+					"movq	%[__fx0],%%rax	\n\t"/* Leave qinv << zshift in fx0[], for SSE2_twopmodq78_modmul_q16_iter1() to load: */\
+					"vmovaps	%%ymm0,     (%%rax)	\n\t	vmovaps	%%ymm4,0x020(%%rax)	\n\t	vmovaps	%%ymm8 ,0x040(%%rax)	\n\t	vmovaps	%%ymm12,0x060(%%rax)	\n\t"\
+					"vmovaps	%%ymm1,0x080(%%rax)	\n\t	vmovaps	%%ymm5,0x0a0(%%rax)	\n\t	vmovaps	%%ymm9 ,0x0c0(%%rax)	\n\t	vmovaps	%%ymm13,0x0e0(%%rax)	\n\t"\
+					"vmovaps	%%ymm2,0x100(%%rax)	\n\t	vmovaps	%%ymm6,0x120(%%rax)	\n\t	vmovaps	%%ymm10,0x140(%%rax)	\n\t	vmovaps	%%ymm14,0x160(%%rax)	\n\t"\
 					:					/* outputs: none */\
 					: [__fqinv0] "m" (dptr)	/* All inputs from memory addresses here */\
 					 ,[__two26f] "m" (two26f)	\
+					 ,[__fx0]	 "m" (fx0[0])	\
 					: "cc","memory","rax","rsi","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6", "xmm8","xmm9","xmm10", "xmm12","xmm13","xmm14"	/* Clobbered registers */\
 				);
 			} else {
@@ -5253,9 +5297,9 @@ if(~pshift != p+78) {
 				"vmovaps	     (%%rax),%%ymm0	\n\t	vmovaps	0x020(%%rax),%%ymm4	\n\t	vmovaps	0x040(%%rax),%%ymm8		\n\t	vmovaps	0x060(%%rax),%%ymm12	\n\t"\
 				"vmovaps	0x080(%%rax),%%ymm1	\n\t	vmovaps	0x0a0(%%rax),%%ymm5	\n\t	vmovaps	0x0c0(%%rax),%%ymm9		\n\t	vmovaps	0x0e0(%%rax),%%ymm13	\n\t"\
 				"vmovaps	0x100(%%rax),%%ymm2	\n\t	vmovaps	0x120(%%rax),%%ymm6	\n\t	vmovaps	0x140(%%rax),%%ymm10	\n\t	vmovaps	0x160(%%rax),%%ymm14	\n\t"\
-				:					/* outputs: none */\
+				: "=x" (x78r0), "=x" (x78r1), "=x" (x78r2), "=x" (x78r4), "=x" (x78r5), "=x" (x78r6), "=x" (x78r8), "=x" (x78r9), "=x" (x78r10), "=x" (x78r12), "=x" (x78r13), "=x" (x78r14)	/* x - see the x78r<N> comment at the top of twopmodq80.h */\
 				: [__fx0] "m" (dptr)	/* All inputs from memory addresses here */\
-				: "cc","memory","rax","xmm0","xmm1","xmm2","xmm4","xmm5","xmm6","xmm8","xmm9","xmm10","xmm12","xmm13","xmm14"	/* Clobbered registers */\
+				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 		#endif
 
@@ -5347,11 +5391,10 @@ if(~pshift != p+78) {
 				"addq	%%rdx,%%rcx		\n\t"\
 				"addq	%%rcx,%%rax		\n\t"\
 				"movq	%%rax,%[__result]	\n\t"\
-				:					/* outputs: none */\
+				: [__result] "=m" (r), "+x" (x78r0), "+x" (x78r1), "+x" (x78r2), "+x" (x78r4), "+x" (x78r5), "+x" (x78r6), "+x" (x78r8), "+x" (x78r9), "+x" (x78r10), "+x" (x78r12), "+x" (x78r13), "+x" (x78r14)	/* outputs: the template stores into r, and overwrites x */\
 				: [__fq0] "m" (dptr)	/* All inputs from memory addresses here */\
 				 ,[__two26f] "m" (two26f)	\
-				 ,[__result] "m" (r)	\
-				: "cc","memory","cl","rax","rbx","rcx","rdx","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15"	/* Clobbered registers */\
+				: "cc","memory","cl","rax","rbx","rcx","rdx","xmm3","xmm7","xmm11","xmm15"	/* Clobbered registers */\
 			);
 
 		#else	// AVX code uses legacy convert-back-to-int code:
@@ -5363,8 +5406,8 @@ if(~pshift != p+78) {
 				"vmovaps	%%ymm1,0x080(%%rax)	\n\t	vmovaps	%%ymm5,0x0a0(%%rax)	\n\t	vmovaps	%%ymm9 ,0x0c0(%%rax)	\n\t	vmovaps	%%ymm13,0x0e0(%%rax)	\n\t"\
 				"vmovaps	%%ymm2,0x100(%%rax)	\n\t	vmovaps	%%ymm6,0x120(%%rax)	\n\t	vmovaps	%%ymm10,0x140(%%rax)	\n\t	vmovaps	%%ymm14,0x160(%%rax)	\n\t"\
 				:					/* outputs: none */\
-				: [__fx0] "m" (dptr)	/* All inputs from memory addresses here */\
-				: "cc","memory","rax","xmm0","xmm1","xmm2","xmm4","xmm5","xmm6","xmm8","xmm9","xmm10","xmm12","xmm13","xmm14"	/* Clobbered registers */\
+				: [__fx0] "m" (dptr), "x" (x78r0), "x" (x78r1), "x" (x78r2), "x" (x78r4), "x" (x78r5), "x" (x78r6), "x" (x78r8), "x" (x78r9), "x" (x78r10), "x" (x78r12), "x" (x78r13), "x" (x78r14)	/* x - see the x78r<N> comment at the top of twopmodq80.h */\
+				: "cc","memory","rax"	/* Clobbered registers */\
 			);
 
 		  #if FAC_DEBUG
@@ -5414,13 +5457,15 @@ if(~pshift != p+78) {
 		#ifdef USE_AVX512_I
 			uint64 tmp64;
 		#endif
-			static uint64 psave = 0, pshift;
-			static uint32 start_index, zshift, first_entry = TRUE;
+			static THREAD_LOCAL uint64 psave = 0, pshift;
+			static THREAD_LOCAL uint32 start_index, zshift;
+			static uint32 first_entry = TRUE;
 			const uint8* minv8_ptr = minv8;	// Ptr to Table of precomputed byte-inverses def'd in mi64.h
 			static int max_threads = 1;	// Default local-array-init is for just a single thread ... caller can re-init for > 1 threads later, if desired.
 		#ifdef USE_AVX512_I
 		  #error AVX-512 IFMA instruction extensions not yet supported!
-			static uint64 *sc_arr = 0x0, *sc_ptr;
+			static uint64 *sc_arr = 0x0;
+			static THREAD_LOCAL uint64 *sc_ptr;
 			uint64 *itmp;
 			vec_u64 *tmp;
 		  #ifdef MULTITHREAD
@@ -5435,9 +5480,10 @@ if(~pshift != p+78) {
 				ASSERT((k[j] >> 52) == 0ull, "Ks must be < 2^52!");
 			}
 		#else
-			static double *sc_arr = 0x0, *sc_ptr;
+			static double *sc_arr = 0x0;
+			static THREAD_LOCAL double *sc_ptr;
 			double *dptr, dtmp;
-			vec_dbl *tmp,*tm1;
+			double *tmp,*tm1;
 		  #ifdef MULTITHREAD
 			static double *__r0;	// Base address for discrete per-thread local stores ...
 		  #else
@@ -5829,7 +5875,7 @@ if(~pshift != p+78) {
 	=========================
 	#endif
 			dtmp = p+p;	dptr = &dtmp;	// dtmp = double; dptr = double*
-			tmp = (vec_dbl*)fq0[0];	tm1 = (vec_dbl*)kdbl;	// Use vec_dbl* ptrs to hold address args ... asm-code cares not a whit about types
+			tmp = fq0[0];	tm1 = kdbl;	// Address args for the asm below, which cares not a whit about types
 			__asm__ volatile (\
 				"movq	%[__fq0] ,%%rax				\n\t"\
 				"movq	%[__p2]  ,%%rbx				\n\t"\
@@ -6145,10 +6191,9 @@ if(~pshift != p+78) {
 				"addq	%%rdx,%%rcx		\n\t"\
 				"addq	%%rcx,%%rax		\n\t"\
 				"movq	%%rax,%[__result]	\n\t"\
-				:					/* outputs: none */\
+				: [__result] "=m" (r)	/* outputs: the template stores into these */\
 				: [__fq0] "m" (dptr)	/* All inputs from memory addresses here */\
 				 ,[__two26f] "m" (two26f)	\
-				 ,[__result] "m" (r)	\
 				: "cc","memory","k0","k1","k2","k3","k4","k5","k6","k7","cl","rax","rbx","rcx","rdx","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15"	/* Clobbered registers */\
 			);
 
@@ -6163,13 +6208,15 @@ if(~pshift != p+78) {
 		#ifdef USE_AVX512_I
 			uint64 tmp64;
 		#endif
-			static uint64 psave = 0, pshift;
-			static uint32 start_index, zshift, first_entry = TRUE;
+			static THREAD_LOCAL uint64 psave = 0, pshift;
+			static THREAD_LOCAL uint32 start_index, zshift;
+			static uint32 first_entry = TRUE;
 			const uint8* minv8_ptr = minv8;	// Ptr to Table of precomputed byte-inverses def'd in mi64.h
 			static int max_threads = 1;	// Default local-array-init is for just a single thread ... caller can re-init for > 1 threads later, if desired.
 		#ifdef USE_AVX512_I
 		  #error AVX-512 IFMA instruction extensions not yet supported!
-			static uint64 *sc_arr = 0x0, *sc_ptr;
+			static uint64 *sc_arr = 0x0;
+			static THREAD_LOCAL uint64 *sc_ptr;
 			uint64 *itmp;
 			vec_u64 *tmp;
 		  #ifdef MULTITHREAD
@@ -6184,9 +6231,10 @@ if(~pshift != p+78) {
 				ASSERT((k[j] >> 52) == 0ull, "Ks must be < 2^52!");
 			}
 		#else
-			static double *sc_arr = 0x0, *sc_ptr;
+			static double *sc_arr = 0x0;
+			static THREAD_LOCAL double *sc_ptr;
 			double *dptr, dtmp;
-			vec_dbl *tmp,*tm1;
+			double *tmp,*tm1;
 		  #ifdef MULTITHREAD
 			static double *__r0;	// Base address for discrete per-thread local stores ...
 		  #else
@@ -6476,7 +6524,7 @@ if(~pshift != p+78) {
 
 		#else
 			dtmp = p+p;	dptr = &dtmp;	// dtmp = double; dptr = double*
-			tmp = (vec_dbl*)fq0[0];	tm1 = (vec_dbl*)kdbl;	// Use vec_dbl* ptrs to hold address args ... asm-code cares not a whit about types
+			tmp = fq0[0];	tm1 = kdbl;	// Address args for the asm below, which cares not a whit about types
 			__asm__ volatile (\
 				"movq	%[__fq0] ,%%rax				\n\t"\
 				"movq	%[__p2]  ,%%rbx				\n\t"\
@@ -6893,10 +6941,9 @@ if(~pshift != p+78) {
 				"addq	%%rdx,%%rcx		\n\t"\
 				"addq	%%rcx,%%rax		\n\t"\
 				"shlq	$32,%%rax	\n\t	addq	%%rax,%[__result]	\n\t"\
-				:					/* outputs: none */\
+				: [__result] "=&m" (r)	/* output; early-clobber, as it is stored before the 2nd quartet re-reads fq0 and two26f */\
 				: [__fq0] "m" (dptr)	/* All inputs from memory addresses here */\
 				 ,[__two26f] "m" (two26f)	\
-				 ,[__result] "m" (r)	\
 				: "cc","memory","k0","k1","k2","k3","k4","k5","k6","k7","cl","rax","rbx","rcx","rdx","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm8","xmm9","xmm10", "xmm12","xmm13","xmm14", "xmm16","xmm17","xmm18", "xmm20","xmm21","xmm22", "xmm24","xmm25","xmm26", "xmm28","xmm29","xmm30"	/* Clobbered registers */\
 			);
 			return r;

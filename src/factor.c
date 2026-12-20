@@ -1518,7 +1518,7 @@ ASSERT(0 == init_savefile(RESTARTFILE, pstring, bmin,bmax, kmin,know,kmax, passm
 		//**** Oct 2016: AVX-512 vector-bit-clear needs a padding element, so add one. ****
   #endif
 	bit_map = (uint64 *)calloc(i * NTHREADS, sizeof(uint64));
-	bit_map2= (uint64 *)calloc(i * NTHREADS, sizeof(uint64));	// 2nd alloc to give each thread 1 bit-clearable copy of master bit_map
+	bit_map2= (uint64 *)CALLOC(i * NTHREADS, sizeof(uint64));	// 2nd alloc to give each thread 1 bit-clearable copy of master bit_map
 	if (bit_map == NULL) {
 		fprintf(stderr,"Memory allocation failure for BITMAP array");
 		ASSERT(0,"0");
@@ -1605,13 +1605,15 @@ printf("Allocated %u words in master template, %u in per-pass bit_map [%u x that
 				break;
 			}
 
-			/* Max sieving prime must be < smallest candidate factor of M(p) */
-		#ifdef P1WORD
-			if((curr_p+29) > two_p[0]) {
+			/* Max sieving prime must be < smallest candidate factor q = 2p+1 of M(p), else a factor q that is
+			itself one of the sieving primes gets cleared from the sieve along with its multiples and is never
+			tried. This applies to every build, not just P1WORD: the multiword builds also accept small p, and
+			use far more sieving primes. two_p has lenQ words; if 2p needs more than one of them it exceeds
+			every 32-bit sieving prime and there is nothing to cap: */
+			if(mi64_getlen(two_p, lenQ) <= 1 && (curr_p+29) > two_p[0]) {
 				nprime = i;
 				break;
 			}
-		#endif
 
 			/* Do a quick Fermat base-2 compositeness test before invoking the more expensive mod operations: */
 			itmp32 = twopmodq32_x8(curr_p, curr_p+ 2, curr_p+ 6, curr_p+ 8, curr_p+12, curr_p+18, curr_p+20, curr_p+26);
@@ -2271,7 +2273,7 @@ candidate factors that survive sieving.	*/
 	those 2 faster threads will get assigned the pass 4 and 5 work, and since 5 == 1 (mod NTHREADS), that
 	thread's memory footprint will overlap that of the not-yet-complete pass 1 thread's.
 	*/
-	uint32 wave, wave_max = ceil( (double)npass/NTHREADS );
+	uint32 pincr, wave, wave_max = ceil( (double)npass/NTHREADS );
 	fprintf(stderr,"INFO: Doing %u threadpool-waves of %u pool threads each:\n",wave_max,NTHREADS);
 	for(wave = 0; wave < wave_max; wave++)
 	{
@@ -2302,7 +2304,10 @@ candidate factors that survive sieving.	*/
 			(assume this could be as large as 64 bits), then use it to set initial q for this pass:
 			*/
 			ASSERT((double)interval_lo*(len << TF_CLSHIFT) < TWO64FLOAT, "(double)interval_lo*len < TWO64FLOAT");
-			k = (uint64)incr[pass] + interval_lo*(len << TF_CLSHIFT);
+			// A no-op task of a partial last wave has pass > passmax, which can be past the end of incr[TF_PASSES].
+			// Such a task does no work, so give it pass 0's incr[] rather than read out of bounds:
+			pincr = incr[pass <= passmax ? pass : 0];
+			k = (uint64)pincr + interval_lo*(len << TF_CLSHIFT);
 		//	fprintf(stderr," [*** Init pass %u data: k0 = %" PRIu64 ", word0 = %16" PRIX64 "\n",pass,k,bit_map[0]);
 			struct fac_thread_data_t* targ = tdat + thr_id;
 			targ->count = &count;
@@ -2337,7 +2342,7 @@ candidate factors that survive sieving.	*/
 			targ->ndeep = &ndeep;
 			targ->countmask = countmask;
 			targ->CMASKBITS = CMASKBITS;
-			targ->incr = incr[pass];
+			targ->incr = pincr;
 			targ->kstart = k;
 			targ->bit_map  = bit_map  + m * thr_id;
 			targ->bit_map2 = bit_map2 + m * thr_id;
@@ -2548,6 +2553,9 @@ candidate factors that survive sieving.	*/
 	free((void *)q);
 	free((void *)q2);
 	free((void *)u64_arr);
+  #if defined(USE_AVX512) && !defined(USE_IMCI512)
+	free((void *)psmall);
+  #endif
   #ifdef MULTITHREAD
 	free((void *)tdat); tdat = 0x0;
   #endif
@@ -2681,7 +2689,7 @@ MFACTOR_HELP:
 		uint64 countmask    = targ->countmask;
 		uint32 CMASKBITS    = targ->CMASKBITS;
 		uint32 incr         = targ->incr;
-		//uint64 kstart       = targ->kstart;
+		uint64 kstart       = targ->kstart;
 		uint64*bit_map      = targ->bit_map ;
 		uint64*bit_map2     = targ->bit_map2;
 		double *tdiff       = targ->tdiff;
@@ -2726,15 +2734,18 @@ MFACTOR_HELP:
 	#endif
 	/* Scalar 192/256-bit operands, for the one-candidate-at-a-time dispatch only: at TRYQ > 1
 	the P3WORD arm calls the batch routines twopmodq192_q4/_q8, which take the raw p[] and k
-	values, and P4WORD has no batch arm at all (see the TRYQ == 4 guard further down). */
+	values, and P4WORD has no batch arm at all (see the TRYQ == 4 guard further down).
+	q192/q256 start out zero because the dispatch builds q = 2.k.p+1 in them with
+	mi64_mul_scalar(..., lenQ), which writes only the lenQ words the largest q of the run needs;
+	the modpow reads all 3 or 4, so any word above lenQ must already be zero. */
 	#if defined(P3WORD) && (TRYQ == 1)
-		uint192 p192,q192,t192;
+		uint192 p192,q192 = NIL192,t192;
 	  #ifdef USE_FLOAT
 		uint256 x256;	// Needed to hold result of twopmodq200_8WORD_DOUBLE
 	  #endif
 	#endif
 	#if defined(P4WORD) && (TRYQ == 1)
-		uint256 p256,q256,t256;
+		uint256 p256,q256 = NIL256,t256;
 	#endif
 		char cbuf[STR_MAX_LEN*2], cbuf2[STR_MAX_LEN*2];
 	#ifdef CTIME
@@ -3059,6 +3070,13 @@ MFACTOR_HELP:
 	if(!k)
 		k = kstart;
 	#endif	// #if 0
+	/* The per-pass starting k must be set outside the disabled restart block above: kstart =
+	incr[pass] + interval_lo*(sieve_len << TF_CLSHIFT) is the only place this pass's residue class
+	and interval offset enter k. Leaving k at 0 makes every pass walk k = 0, 60, 120, ... through
+	its own sievelet, so only k == 0 (mod TF_CLASSES) is ever trial-divided - any such factor is
+	reported once per pass whose sievelet happens to keep that bit - and every factor in the
+	other residue classes is silently skipped. */
+	k = kstart;
 /************************ END(RESTART STUFF) *******************/
 
 	#ifdef MULTITHREAD
@@ -3256,7 +3274,7 @@ MFACTOR_HELP:
 			"	movl	%[__bit_len] ,%%edx 			\n\t"\
 			"	vpbroadcastd	%%edx,%%zmm30			\n\t"/* bit_len x 16, shared across cols */\
 			"movl	%[__nprime] ,%%esi 	\n\t"/* ASM loop control structured as for(j = nprime-m; j != 0; j -= 32){...} */\
-			"loop_bitclear_short:		\n\t"/* loop begin */\
+			"loop_bitclear_short%=:		\n\t"/* loop begin */\
 				/* Each additional column to the right has zmm indices (except for data shared across cols, as noted) += 4, k-indices += 2: */\
 				"	vmovups	(%%rbx),%%zmm0					\n\t	vmovups	0x40(%%rbx),%%zmm4				\n\t"/* next 16 startvals */\
 				"	vpcmpd	$1,%%zmm30,%%zmm0,%%k1			\n\t	vpcmpd	$1,%%zmm30,%%zmm4,%%k3			\n\t"/* startval < bit_len ? If true, the current prime hits a bit in the sievelet. */\
@@ -3274,13 +3292,13 @@ MFACTOR_HELP:
 				"	vmovups	%%zmm0,(%%rbx)					\n\t	vmovups	%%zmm4,0x40(%%rbx)				\n\t"/* write startvals */\
 			"addq	$0x80,%%rax 	\n\t	addq	$0x80,%%rbx 	\n\t"\
 			"subq	$32,%%rsi		\n\t"\
-			"jnz loop_bitclear_short	\n\t"/* loop end; continue is via jump-back if rdi != 0 */\
+			"jnz loop_bitclear_short%=	\n\t"/* loop end; continue is via jump-back if rdi != 0 */\
 			:	: [__psmall] "m" (psmall)	/* No outputs; All inputs from memory addresses here */\
 				 ,[__startval] "m" (startval)	\
 				 ,[__bit_map] "m" (bit_map2)	\
 				 ,[__bit_len] "m" (bit_len)	\
 				 ,[__m] "m" (m)	\
-				 ,[__nprime] "nprime" (nprime-m)	\
+				 ,[__nprime] "r" (nprime-m)	\
 				: "cc","memory","k1","k2","k3","k4","cl","rax","rbx","rcx","rdx","rsi","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm30","xmm31"	/* Clobbered registers */\
 			);
 		/*	}	*/
@@ -3546,7 +3564,7 @@ MFACTOR_HELP:
 
 						  #elif(defined(P4WORD))
 
-							ASSERT(0ull == mi64_mul_scalar(two_p,k,(uint64*)&q256,lenQ), "2.k.p overflows!");
+							ASSERT(0ull == mi64_mul_scalar(two_p,k,q256.w,lenQ), "2.k.p overflows!");
 							q256.d0 += 1;	// No need to check for carry since 2.k.p even
 							p256.d0 = p[0]; p256.d1 = p[1]; p256.d2 = p[2]; p256.d3 = p[3];
 							t256 = twopmodq256(p256,q256);
@@ -4364,7 +4382,7 @@ void	get_startval(
 	const uint64*two_p,	// Here, need the full multiword array (of which use just LSW if P!WORD def'd)
 	const uint32 lenQ,	// Manyword case ... note we supply max #words needed to hold factor candidates here, i.e. two_p occupies no more than that
 	const uint32 bit_len,
-	const uint32 interval_lo, const uint32 incr,
+	const uint64 interval_lo, const uint32 incr,
 	const uint32 nclear, const uint32 nprime, const uint32 p_last_small,
 	const uint8 *pdiff,
 	      uint32*startval
@@ -4469,7 +4487,10 @@ void	get_startval(
 			according to the number of times we'd need to run through the sieve
 			(starting with k = 0) to get to kmin: */
 			dstartval = (uint64)(i*curr_p - bit_len);
-			dstartval = (interval_lo*dstartval) % curr_p;
+			/* Reduce interval_lo (mod curr_p) *before* the multiply, as the comment above
+			specifies: dstartval <= curr_p and interval_lo%curr_p < curr_p, both < 2^32, so the
+			product stays < 2^64. Without the reduction a full-width interval_lo overflows here: */
+			dstartval = ((interval_lo % curr_p)*dstartval) % curr_p;
 			dstartval += startval[m];
 			if(dstartval >= curr_p)
 				startval[m] = dstartval - curr_p;

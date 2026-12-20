@@ -136,6 +136,7 @@
 	#else
 		double *r00;
 		double *half_arr;
+		int wts_idx_incr;	// scalar mode only: the worker's copy of wts_idx_incr
 	#endif
 		uint64*sm_ptr;
 		uint32 bjmodnini;
@@ -214,10 +215,11 @@ int radix60_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[],
 	const int *incr;
   #endif
 	const int *inc_arr = 0x0;	// Fermat-mod only uses inc_arr in AVX+ mode, init = 0 to quiet 'uninit' warnings.
-	const int incr_long[] = {15}, incr_med[] = {8,7}, incr_short[] = {5,5,5};
+	const int incr_long[] = {8,7}, incr_med[] = {8,7}, incr_short[] = {5,5,5};
   // Have no specialized HIACC carry macro in USE_AVX512 and ARMv8 SIMD, use nonzero incr-value to differenetiate vs AVX/AVX2:
   #if defined(USE_AVX512) || defined(USE_ARM_V8_SIMD)
-	const int incr_hiacc[] = {3,3,3,3,3};	// Don't actually use the elements in AVX-512 mode; values are for ARMv8
+	const int incr_hiacc[] = {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};	// Don't actually use the elements in AVX-512 mode; values are for ARMv8,
+															// which re-seeds every call in HIACC mode: every 3 calls was not enough near pmax (#410)
   #else
 	const int incr_hiacc[] = {0};
   #endif
@@ -228,8 +230,9 @@ int radix60_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[],
 	const int nexec_long[] = {0}, nexec_med[] = {0}, nexec_short[] = {0}, nexec_hiacc[] = {0};
   #elif defined(USE_AVX)
 	// For nfold > 4,  RADIX/4 not divisible by 2^nfold, so use a more-general inner-loop scheme which can handle that:
+	// The carry loop runs 2^nfold subchains, so each nexec array needs exactly 2^nfold entries summing to RADIX/4 = 15:
 	int nfold = USE_SHORT_CY_CHAIN + 0;
-	const int nexec_long[] = {15}, nexec_med[] = {8,7}, nexec_short[] = {5,5,5}, nexec_hiacc[] = {3,3,3,3,3};
+	const int nexec_long[] = {15}, nexec_med[] = {8,7}, nexec_short[] = {4,4,4,3}, nexec_hiacc[] = {2,2,2,2,2,2,2,1};
   #endif
 	// Allows cy-macro error data to be used to fiddle incr on the fly to a smaller, safer value if necessary
 	if(MODULUS_TYPE == MODULUS_TYPE_MERSENNE) {
@@ -1589,9 +1592,9 @@ int radix60_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[],
 			tdat[ithread].r00    = __r0 + ithread*cslots_in_local_store;
 			tdat[ithread].half_arr = (vec_dbl *)((intptr_t)tdat[ithread].r00 + ((intptr_t)half_arr - (intptr_t)r00));
 		#else
-			// In scalar mode use these 2 ptrs to pass wts_idx_incr and the base/baseinv/etc array-ptrs:
+			// In scalar mode pass wts_idx_incr by value, and use this ptr to pass the base/baseinv/etc array-ptrs:
 			tdat[ithread].r00    = (double *)foo_array;
-			tdat[ithread].half_arr = (double *)&wts_idx_incr;
+			tdat[ithread].wts_idx_incr = wts_idx_incr;
 		#endif	// USE_SSE2
 		}
 
@@ -2620,10 +2623,11 @@ void radix60_dit_pass1(double a[], int n)
 		const int *incr;
 	  #endif
 		const int *inc_arr = 0x0;	// Fermat-mod only uses inc_arr in AVX+ mode, init = 0 to quiet 'uninit' warnings.
-		const int incr_long[] = {15}, incr_med[] = {8,7}, incr_short[] = {5,5,5};
+		const int incr_long[] = {8,7}, incr_med[] = {8,7}, incr_short[] = {5,5,5};
 	  // Have no specialized HIACC carry macro in USE_AVX512 and ARMv8 SIMD, use nonzero incr-value to differenetiate vs AVX/AVX2:
 	  #if defined(USE_AVX512) || defined(USE_ARM_V8_SIMD)
-		const int incr_hiacc[] = {3,3,3,3,3};	// Don't actually use the elements in AVX-512 mode; values are for ARMv8
+		const int incr_hiacc[] = {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};	// Don't actually use the elements in AVX-512 mode; values are for ARMv8,
+															// which re-seeds every call in HIACC mode: every 3 calls was not enough near pmax (#410)
 	  #else
 		const int incr_hiacc[] = {0};
 	  #endif
@@ -2634,8 +2638,9 @@ void radix60_dit_pass1(double a[], int n)
 		const int nexec_long[] = {0}, nexec_med[] = {0}, nexec_short[] = {0}, nexec_hiacc[] = {0};
 	  #elif defined(USE_AVX)
 		// For nfold > 4,  RADIX/4 not divisible by 2^nfold, so use a more-general inner-loop scheme which can handle that:
+		// The carry loop runs 2^nfold subchains, so each nexec array needs exactly 2^nfold entries summing to RADIX/4 = 15:
 		int nfold = USE_SHORT_CY_CHAIN + 0;
-		const int nexec_long[] = {15}, nexec_med[] = {8,7}, nexec_short[] = {5,5,5}, nexec_hiacc[] = {3,3,3,3,3};
+		const int nexec_long[] = {15}, nexec_med[] = {8,7}, nexec_short[] = {4,4,4,3}, nexec_hiacc[] = {2,2,2,2,2,2,2,1};
 	  #endif
 		// Allows cy-macro error data to be used to fiddle incr on the fly to a smaller, safer value if necessary
 		if(MODULUS_TYPE == MODULUS_TYPE_MERSENNE) {
@@ -3044,8 +3049,8 @@ void radix60_dit_pass1(double a[], int n)
 
 	#else
 
-		// In scalar mode use these 2 ptrs to pass wts_idx_incr and the base/baseinv/etc array-ptrs:
-		wts_idx_incr = *(int *)thread_arg->half_arr;
+		// In scalar mode pass wts_idx_incr by value, and use this ptr to pass the base/baseinv/etc array-ptrs:
+		wts_idx_incr = thread_arg->wts_idx_incr;
 		base      = (double *)thread_arg->r00;
 		baseinv   = base + 2;
 		wt_arr    = base + 4;
