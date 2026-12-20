@@ -5633,7 +5633,7 @@ uint128	convert_base10_char_uint128(const char*char_buf)
 			if(len == LEN_MAX)
 			{
 				fprintf(stderr, "ERROR: Mul-by-10 overflows in CONVERT_BASE10_CHAR_UINT128: Offending input string = %s\n", char_buf);
-				ASSERT(len <= LEN_MAX,"len <= LEN_MAX");
+				ASSERT(0,"0");	/* Not ASSERT(len <= LEN_MAX): that always holds here, so it went on to write curr_sum[LEN_MAX] */
 			}
 			curr_sum[len++] = tmp;
 		}
@@ -5716,7 +5716,7 @@ uint192	convert_base10_char_uint192(const char*char_buf)
 			if(len == LEN_MAX)
 			{
 				fprintf(stderr, "ERROR: Mul-by-10 overflows in CONVERT_BASE10_CHAR_UINT192: Offending input string = %s\n", char_buf);
-				ASSERT(len <= LEN_MAX,"len <= LEN_MAX");
+				ASSERT(0,"0");	/* Not ASSERT(len <= LEN_MAX): that always holds here, so it went on to write curr_sum[LEN_MAX] */
 			}
 			curr_sum[len++] = tmp;
 		}
@@ -5800,7 +5800,7 @@ uint256	convert_base10_char_uint256(const char*char_buf)
 			if(len == LEN_MAX)
 			{
 				fprintf(stderr, "ERROR: Mul-by-10 overflows in CONVERT_BASE10_CHAR_UINT256: Offending input string = %s\n", char_buf);
-				ASSERT(len <= LEN_MAX,"len <= LEN_MAX");
+				ASSERT(0,"0");	/* Not ASSERT(len <= LEN_MAX): that always holds here, so it went on to write curr_sum[LEN_MAX] */
 			}
 			curr_sum[len++] = tmp;
 		}
