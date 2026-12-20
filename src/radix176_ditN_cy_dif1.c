@@ -181,13 +181,13 @@ ATTR_NO_ASAN int radix176_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits,
 	// But fixed-incr too restrictive here, so 'divide 11|22|44 into pieces' via increment-array whose elts sum to 11|22|44:
 	const int *incr,*inc_arr;
   #ifdef USE_AVX512	// Have no specialized HIACC carry macro in AVX-512 and ARMv8 SIMD, so these get an "goes to 11" in LOACC mode via an incr_hiacc[] array:
-	const int incr_long[] = {11}, incr_med[] = {6,5}, incr_short[] = {4,3,4}, incr_hiacc[] = {1,1,1,1,1,1,1,1,1,1,1};
+	const int incr_long[] = {6,5}, incr_med[] = {6,5}, incr_short[] = {4,3,4}, incr_hiacc[] = {1,1,1,1,1,1,1,1,1,1,1};
   #elif defined(USE_AVX)
-	const int incr_long[] = {11,11}, incr_med[] = {6,5,6,5}, incr_short[] = {4,3,4,4,3,4}, incr_hiacc[] = {0};
+	const int incr_long[] = {6,5,6,5}, incr_med[] = {6,5,6,5}, incr_short[] = {4,3,4,4,3,4}, incr_hiacc[] = {0};
   #elif defined(USE_ARM_V8_SIMD)
-	const int incr_long[] = {11,11,11,11}, incr_med[] = {6,5,6,5,6,5,6,5}, incr_short[] = {4,4,4,4,4,4,4,4,4,4,4}, incr_hiacc[] = {2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2};
+	const int incr_long[] = {6,5,6,5,6,5,6,5}, incr_med[] = {6,5,6,5,6,5,6,5}, incr_short[] = {4,4,4,4,4,4,4,4,4,4,4}, incr_hiacc[] = {2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2};
   #else
-	const int incr_long[] = {11,11,11,11}, incr_med[] = {6,5,6,5,6,5,6,5}, incr_short[] = {4,3,4,4,3,4,4,3,4,4,3,4}, incr_hiacc[] = {0};
+	const int incr_long[] = {6,5,6,5,6,5,6,5}, incr_med[] = {6,5,6,5,6,5,6,5}, incr_short[] = {4,3,4,4,3,4,4,3,4,4,3,4}, incr_hiacc[] = {0};
   #endif
 	// Allows cy-macro error data to be used to fiddle incr on the fly to a smaller, safer value if necessary
 	if(USE_SHORT_CY_CHAIN == 0)
@@ -1775,6 +1775,10 @@ void radix176_dif_pass1(double a[], int n)
 	*/
 	/*...gather the needed data (176 64-bit complex) and do 16 radix-11 transforms...*/
 		tptr = t;
+		// Each iteration of this loop is a full radix-11 DFT, so there is nothing for the loop
+		// vectorizer to gain here - and clang 14 through 20 miscompile it on an AVX-512 build,
+		// giving wrong residues for radix sets with this leading radix. See platform.h.
+		CLANG_NO_LOOP_VECTORIZE
 		for(l = 0; l < 16; l++) {
 			iptr = dif_pcshft + dif_ncshft[l];
 			// Hi-part of p-offset indices:
@@ -2160,13 +2164,13 @@ void radix176_dit_pass1(double a[], int n)
 		// But fixed-incr too restrictive here, so 'divide 11|22|44 into pieces' via increment-array whose elts sum to 11|22|44:
 		const int *incr,*inc_arr;
 	  #ifdef USE_AVX512	// Have no specialized HIACC carry macro in AVX-512 and ARMv8 SIMD, so these get an "goes to 11" in LOACC mode via an incr_hiacc[] array:
-		const int incr_long[] = {11}, incr_med[] = {6,5}, incr_short[] = {4,3,4}, incr_hiacc[] = {1,1,1,1,1,1,1,1,1,1,1};
+		const int incr_long[] = {6,5}, incr_med[] = {6,5}, incr_short[] = {4,3,4}, incr_hiacc[] = {1,1,1,1,1,1,1,1,1,1,1};
 	  #elif defined(USE_AVX)
-		const int incr_long[] = {11,11}, incr_med[] = {6,5,6,5}, incr_short[] = {4,3,4,4,3,4}, incr_hiacc[] = {0};
+		const int incr_long[] = {6,5,6,5}, incr_med[] = {6,5,6,5}, incr_short[] = {4,3,4,4,3,4}, incr_hiacc[] = {0};
 	  #elif defined(USE_ARM_V8_SIMD)
-		const int incr_long[] = {11,11,11,11}, incr_med[] = {6,5,6,5,6,5,6,5}, incr_short[] = {4,4,4,4,4,4,4,4,4,4,4}, incr_hiacc[] = {2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2};
+		const int incr_long[] = {6,5,6,5,6,5,6,5}, incr_med[] = {6,5,6,5,6,5,6,5}, incr_short[] = {4,4,4,4,4,4,4,4,4,4,4}, incr_hiacc[] = {2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2};
 	  #else
-		const int incr_long[] = {11,11,11,11}, incr_med[] = {6,5,6,5,6,5,6,5}, incr_short[] = {4,3,4,4,3,4,4,3,4,4,3,4}, incr_hiacc[] = {0};
+		const int incr_long[] = {6,5,6,5,6,5,6,5}, incr_med[] = {6,5,6,5,6,5,6,5}, incr_short[] = {4,3,4,4,3,4,4,3,4,4,3,4}, incr_hiacc[] = {0};
 	  #endif
 		// Allows cy-macro error data to be used to fiddle incr on the fly to a smaller, safer value if necessary
 		if(USE_SHORT_CY_CHAIN == 0)

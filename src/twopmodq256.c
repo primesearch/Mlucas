@@ -129,8 +129,14 @@ uint256 twopmmodq256(uint256 p, uint256 q)
 	}
 	// Extract leftmost 8 bits of (p - 256):
 	x.d0 = 256ull; x.d1 = x.d2 = x.d3 = 0ull; SUB256(p,x,pshift); j = leadz256(pshift);
-	LSHIFT256(pshift,j,x);	leadb = x.d3 >> 56;	// leadb = (pshift<<j) >> 57; no (pshift = ~pshift) step in positive-power algorithm!
-	start_index = 256-8-j;
+	if(j > 248) {	// pshift < 128, i.e. fewer than 8 significant bits: the 8-bit extraction below would
+					// left-pad pshift with zeros (leadb != pshift) and underflow the unsigned start_index,
+					// leaving 0 loop passes and returning the seed. Use all of pshift as the lead chunk:
+		leadb = (uint32)pshift.d0;	start_index = 0;
+	} else {
+		LSHIFT256(pshift,j,x);	leadb = x.d3 >> 56;	// leadb = (pshift<<j) >> 57; no (pshift = ~pshift) step in positive-power algorithm!
+		start_index = 256-8-j;
+	}
 #if FAC_DEBUG
 	if(dbg) {
 		printf("leadb = %u\n",j);
@@ -167,7 +173,9 @@ uint256 twopmmodq256(uint256 p, uint256 q)
 	if(leadb == 256)
 		x = rsqr;
 	else {
-		x.d0 = 1ull; LSHIFT256(x,leadb,x);	// x <<= leadb;
+		// x holds (2 - q*qinv) scratch from the Newton iteration above, whose high words are
+		// nonzero; must zero them before seeding with 2^leadb, else leadb < 192 shifts in garbage:
+		x.d0 = 1ull; x.d1 = x.d2 = x.d3 = 0ull;	LSHIFT256(x,leadb,x);	// x <<= leadb;
 		MONT_MUL256(x,rsqr, q,qinv, x);	// x*R (mod q) = MONT_MUL(x,R^2 (mod q),q,qinv)
  	}
 
@@ -233,8 +241,8 @@ uint256 twopmodq256(uint256 p, uint256 q)
 	 int32 j;	/* This needs to be signed because of the LR binary exponentiation. */
 	uint64 lead8, lo64;
 	uint256 qhalf, qinv, x, lo, hi;
-	static uint256 psave = {{0ull, 0ull, 0ull, 0ull}}, pshift;
-	static uint32 start_index, zshift, first_entry = TRUE;
+	static THREAD_LOCAL uint256 psave = {{0ull, 0ull, 0ull, 0ull}}, pshift;
+	static THREAD_LOCAL uint32 start_index, zshift, first_entry = TRUE;
 	uint32 FERMAT;
 	if(p.d3 != 0ull)
 		FERMAT = isPow2_64(p.d3) && (p.d2 == 0ull) && (p.d1 == 0ull) && (p.d0 == 0ull);
@@ -344,8 +352,11 @@ uint256 twopmodq256(uint256 p, uint256 q)
 	MULL256(qinv, x, qinv);
 #endif
 
-	/* Since zstart is a power of two < 2^256, use a streamlined code sequence for the first iteration: */
-	ASSERT(start_index>=2, "twopmodq256 : start_index < 2!");
+	/* Since zstart is a power of two < 2^256, use a streamlined code sequence for the first iteration.
+	pshift = p + 256 has at least 9 bits, so start_index >= 1: the leading 8 bits go into zshift, bit
+	start_index-1 is done here, and the loop below does the rest (none when start_index == 1, i.e. p < 256,
+	as twopmodq192 already does for small p). Requiring start_index >= 2 made every p < 256 abort: */
+	ASSERT(start_index>=1, "twopmodq256 : start_index < 1!");
 	j = start_index-1;
 
 	/* MULL256(zstart,qinv,lo) simply amounts to a left-shift of the bits of qinv: */
@@ -358,7 +369,7 @@ uint256 twopmodq256(uint256 p, uint256 q)
 		if(CMPUGT256(x, qhalf)){ ADD256(x, x, x); SUB256(x, q, x); }else{ ADD256(x, x, x); }
 	}
 
-	for(j = start_index-2; j >= 0; j--)
+	for(j = (int32)start_index-2; j >= 0; j--)	// Signed, so start_index == 1 gives j = -1, not 2^32-1
 	{
 		/*...x^2 mod q is returned in x. */
 		SQR_LOHI256(x,lo,hi);

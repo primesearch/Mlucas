@@ -140,49 +140,49 @@ for(int k=1; k <= khi; k++)	/* Do n/(radix(1)*nwt) outer loop executions...	*/
 	SSE2_RADIX8_DIT_TWIDDLE_OOP(
 		r08,OFF1,
 		s1p04,dit_o_ptr_stride,
-		twid_ptrs, two
+		twid_ptrs, isrt2,two
 	);
 	// Block 2: jt = j1 + p02;	jp = j2 + p02;
 	twid_ptrs += 14;
 	SSE2_RADIX8_DIT_TWIDDLE_OOP(
 		r0C,OFF1,	// 2/6 swap ==> r*4 / r*C swap
 		s1p02,dit_o_ptr_stride,
-		twid_ptrs, two
+		twid_ptrs, isrt2,two
 	);
 	// Block 6: jt = j1 + p06;	jp = j2 + p06;
 	twid_ptrs += 14;
 	SSE2_RADIX8_DIT_TWIDDLE_OOP(
 		r04,OFF1,	// 2/6 swap ==> r*4 / r*C swap
 		s1p06,dit_o_ptr_stride,
-		twid_ptrs, two
+		twid_ptrs, isrt2,two
 	);
 	// Block 1: jt = j1 + p01;	jp = j2 + p01;
 	twid_ptrs += 14;
 	SSE2_RADIX8_DIT_TWIDDLE_OOP(
 		r0E,OFF1,	// 1/7 swap ==> r*2 / r*E swap
 		s1p01,dit_o_ptr_stride,
-		twid_ptrs, two
+		twid_ptrs, isrt2,two
 	);
 	// Block 5: jt = j1 + p05;	jp = j2 + p05;
 	twid_ptrs += 14;
 	SSE2_RADIX8_DIT_TWIDDLE_OOP(
 		r06,OFF1,
 		s1p05,dit_o_ptr_stride,
-		twid_ptrs, two
+		twid_ptrs, isrt2,two
 	);
 	// Block 3: jt = j1 + p03;	jp = j2 + p03;
 	twid_ptrs += 14;
 	SSE2_RADIX8_DIT_TWIDDLE_OOP(
 		r0A,OFF1,	// 3/5 swap ==> r*6 / r*A swap
 		s1p03,dit_o_ptr_stride,
-		twid_ptrs, two
+		twid_ptrs, isrt2,two
 	);
 	// Block 7: jt = j1 + p07;	jp = j2 + p07;
 	twid_ptrs += 14;
 	SSE2_RADIX8_DIT_TWIDDLE_OOP(
 		r02,OFF1,	// 1/7 swap ==> r*2 / r*E swap
 		s1p07,dit_o_ptr_stride,
-		twid_ptrs, two
+		twid_ptrs, isrt2,two
 	);
 
   #endif
@@ -867,7 +867,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 	SSE2_RADIX8_DIF_TWIDDLE_OOP(
 		r08,OFF1,
 		add0,po_ptr,
-		twid_ptrs, two
+		twid_ptrs, isrt2,two
 	);
 	/* Block 2: */
 	add0 = &a[j1] + p10;
@@ -875,7 +875,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 	SSE2_RADIX8_DIF_TWIDDLE_OOP(
 		r04,OFF1,
 		add0,po_ptr,
-		twid_ptrs, two
+		twid_ptrs, isrt2,two
 	);
 	/* Block 6: */
 	add0 = &a[j1] + p18;
@@ -883,7 +883,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 	SSE2_RADIX8_DIF_TWIDDLE_OOP(
 		r0C,OFF1,
 		add0,po_ptr,
-		twid_ptrs, two
+		twid_ptrs, isrt2,two
 	);
 	/* Block 1: */
 	add0 = &a[j1] + p20;
@@ -891,7 +891,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 	SSE2_RADIX8_DIF_TWIDDLE_OOP(
 		r02,OFF1,
 		add0,po_ptr,
-		twid_ptrs, two
+		twid_ptrs, isrt2,two
 	);
 	/* Block 5: */
 	add0 = &a[j1] + p28;
@@ -899,7 +899,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 	SSE2_RADIX8_DIF_TWIDDLE_OOP(
 		r0A,OFF1,
 		add0,po_ptr,
-		twid_ptrs, two
+		twid_ptrs, isrt2,two
 	);
 	/* Block 3: */
 	add0 = &a[j1] + p30;
@@ -907,7 +907,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 	SSE2_RADIX8_DIF_TWIDDLE_OOP(
 		r06,OFF1,
 		add0,po_ptr,
-		twid_ptrs, two
+		twid_ptrs, isrt2,two
 	);
 	/* Block 7: */
 	add0 = &a[j1] + p38;
@@ -915,7 +915,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 	SSE2_RADIX8_DIF_TWIDDLE_OOP(
 		r0E,OFF1,
 		add0,po_ptr,
-		twid_ptrs, two
+		twid_ptrs, isrt2,two
 	);
 
    #ifndef USE_ARM_V8_SIMD

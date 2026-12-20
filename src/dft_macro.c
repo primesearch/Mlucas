@@ -3451,6 +3451,14 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 				VEC_DBL_INIT(cc3m1, c3m1);	VEC_DBL_INIT(ss3, s3);
 				VEC_DBL_INIT(cc4  , c4  );	VEC_DBL_INIT(ss4, s4);
 			/* Move on to next thread's local store */
+				// *** two,one must be advanced here along with everything else: without this, all
+				// max_threads passes of this loop wrote 2.0/1.0 into thread 0's pair of slots and
+				// left threads 1..N-1 with whatever ALLOC_VEC_DBL returned (0.0 in practice).
+				// 'two' is a live operand of the FMA form of SSE2_RADIX_07_DFT below, so every
+				// carry thread but thread 0 computed a garbage radix-63 DFT in any build that
+				// defines USE_AVX2 (i.e. AVX2, AVX-512, ARMv8) - the radix1008/radix4032
+				// multithreaded wrong-residue/roundoff-halt bug. ***
+				two   += 152;			one += 152;
 				cc1   += 152;			dc0 += 152;
 				ss1   += 152;			ds0 += 152;
 				cc2   += 152;			dc1 += 152;
@@ -3702,6 +3710,14 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 				VEC_DBL_INIT(cc3m1, c3m1);	VEC_DBL_INIT(ss3, s3);
 				VEC_DBL_INIT(cc4  , c4  );	VEC_DBL_INIT(ss4, s4);
 			/* Move on to next thread's local store */
+				// *** two,one must be advanced here along with everything else: without this, all
+				// max_threads passes of this loop wrote 2.0/1.0 into thread 0's pair of slots and
+				// left threads 1..N-1 with whatever ALLOC_VEC_DBL returned (0.0 in practice).
+				// 'two' is a live operand of the FMA form of SSE2_RADIX_07_DFT below, so every
+				// carry thread but thread 0 computed a garbage radix-63 DFT in any build that
+				// defines USE_AVX2 (i.e. AVX2, AVX-512, ARMv8) - the radix1008/radix4032
+				// multithreaded wrong-residue/roundoff-halt bug. ***
+				two   += 152;			one += 152;
 				cc1   += 152;			dc0 += 152;
 				ss1   += 152;			ds0 += 152;
 				cc2   += 152;			dc1 += 152;
@@ -4169,7 +4185,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 			SSE2_RADIX8_DIF_TWIDDLE_OOP(
 				tmp,OFF1,
 				__B,off_ptr,	// Do the output-address pointer arithmetic inside the macro
-				twid_ptrs, two
+				twid_ptrs, isrt2,two
 			);
 		}
 
@@ -4551,7 +4567,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 		SSE2_RADIX8_DIT_TWIDDLE_OOP(
 			tmp,OFF1,
 			v0,dit_o_ptr_stride,
-			twid_ptrs, two
+			twid_ptrs, isrt2,two
 		);
 	// Block 2: jt = j1 + p02;	jp = j2 + p02;
 		j = +4;	tmp += j;	// tmp = r0C
@@ -4560,7 +4576,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 		SSE2_RADIX8_DIT_TWIDDLE_OOP(
 			tmp,OFF1,
 			v0,dit_o_ptr_stride,
-			twid_ptrs, two
+			twid_ptrs, isrt2,two
 		);
 	// Block 6: jt = j1 + p06;	jp = j2 + p06;
 		j = -8;	tmp += j;	// tmp = r04
@@ -4569,7 +4585,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 		SSE2_RADIX8_DIT_TWIDDLE_OOP(
 			tmp,OFF1,
 			v0,dit_o_ptr_stride,
-			twid_ptrs, two
+			twid_ptrs, isrt2,two
 		);
 	// Block 1: jt = j1 + p01;	jp = j2 + p01;
 		j =+10;	tmp += j;	// tmp = r0E
@@ -4578,7 +4594,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 		SSE2_RADIX8_DIT_TWIDDLE_OOP(
 			tmp,OFF1,
 			v0,dit_o_ptr_stride,
-			twid_ptrs, two
+			twid_ptrs, isrt2,two
 		);
 	// Block 5: jt = j1 + p05;	jp = j2 + p05;
 		j = -8;	tmp += j;	// tmp = r06
@@ -4587,7 +4603,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 		SSE2_RADIX8_DIT_TWIDDLE_OOP(
 			tmp,OFF1,
 			v0,dit_o_ptr_stride,
-			twid_ptrs, two
+			twid_ptrs, isrt2,two
 		);
 	// Block 3: jt = j1 + p03;	jp = j2 + p03;
 		j = +4;	tmp += j;	// tmp = r0A
@@ -4596,7 +4612,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 		SSE2_RADIX8_DIT_TWIDDLE_OOP(
 			tmp,OFF1,
 			v0,dit_o_ptr_stride,
-			twid_ptrs, two
+			twid_ptrs, isrt2,two
 		);
 	// Block 7: jt = j1 + p07;	jp = j2 + p07;
 		j = -8;	tmp += j;	// tmp = r02
@@ -4605,7 +4621,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 		SSE2_RADIX8_DIT_TWIDDLE_OOP(
 			tmp,OFF1,
 			v0,dit_o_ptr_stride,
-			twid_ptrs, two
+			twid_ptrs, isrt2,two
 		);
 	  #ifndef USE_ARM_V8_SIMD
 		#undef OFF1
@@ -4742,7 +4758,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 			SSE2_RADIX8_DIF_TWIDDLE_OOP(
 				tm1,OFF1,
 				__B,off_ptr,	// Do the output-address pointer arithmetic inside the macro
-				twid_ptrs, two
+				twid_ptrs, isrt2,two
 			);
 		}
 
@@ -4868,7 +4884,7 @@ in the same order here as DIF, but the in-and-output-index offsets are BRed: j1 
 			SSE2_RADIX8_DIT_TWIDDLE_OOP(
 				tm0,OFF1,
 				tm1,dit_o_ptr_stride,
-				twid_ptrs, two
+				twid_ptrs, isrt2,two
 			);
 		}
 	  #ifndef USE_ARM_V8_SIMD

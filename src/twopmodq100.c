@@ -39,14 +39,16 @@
 	#ifdef USE_AVX512_I
 		uint64 tmp64;
 	#endif
-		static uint64 psave = 0, pshift;
-		static uint32 start_index, zshift, first_entry = TRUE;
+		static THREAD_LOCAL uint64 psave = 0, pshift;
+		static THREAD_LOCAL uint32 start_index, zshift;
+		static uint32 first_entry = TRUE;
 		const uint8* minv8_ptr = minv8;	// Ptr to Table of precomputed byte-inverses def'd in mi64.h
 		static int max_threads = 1;	// Default local-array-init is for just a single thread ... caller can re-init for > 1 threads later, if desired.
 	#ifdef USE_AVX512_I
 	  #error AVX-512 IFMA instruction extensions not yet supported!
 		const uint64 mask_lo52 = 0x000FFFFFFFFFFFFFull;
-		static uint64 *sc_arr = 0x0, *sc_ptr;
+		static uint64 *sc_arr = 0x0;
+		static THREAD_LOCAL uint64 *sc_ptr;
 		uint64 *itmp;
 		vec_u64 *tmp;
 	  #ifdef MULTITHREAD
@@ -63,10 +65,11 @@
 		const uint32 bpow2 = 48, pow0 = bpow2-32, pow1 = 32-pow0;	// Powers-of-2 used in double->uint32 conversion: say bpow2 = 52 -> need to concatenate
 																	// high 20 (pow0) bits of fq0 and low 12 (pow1) bits of fq1 to get middle 32 bits of q.
 		const double base = (double)(1ull<<bpow2), binv = 1.0/base, base0 = (double)(1u<<pow0), binv0 = 1.0/base0, base1 = (double)(1u<<pow1), binv1 = 1.0/base1;
-		static double *sc_arr = 0x0, *sc_ptr;
+		static double *sc_arr = 0x0;
+		static THREAD_LOCAL double *sc_ptr;
 		const double *dptr0,*dptr1,*dptr2,*dptr3,*dptr4,*dptr5,*dptr6,*dptr7;
 		double *dptr,dtmp;
-		vec_dbl *tmp,*tm1;
+		double *tmp,*tm1;
 	  #ifdef MULTITHREAD
 		static double *__r0;	// Base address for discrete per-thread local stores ...
 	  #else
@@ -269,7 +272,7 @@
 	/*** CF notes in twopmodq78_3WORD_DOUBLE_q32 routine on qinv-computation ... need to add high-32-bits accumulator to go beyond 96 bits here ***/
 		dtmp = p+p;	dptr = &dtmp;	// dtmp = double; dptr = double*
 		dptr0 = &base; dptr1 = &binv; dptr2 = &base0; dptr3 = &binv0; dptr4 = &base1; dptr5 = &binv1; dptr6 = &TWO32FLOAT; dptr7 = &TWO32FLINV;
-		tmp = (vec_dbl*)fq0[0];	tm1 = (vec_dbl*)kdbl;	// Use vec_dbl* ptrs to hold address args ... asm-code cares not a whit about types
+		tmp = fq0[0];	tm1 = kdbl;	// Address args for the asm below, which cares not a whit about types
 		__asm__ volatile (\
 			"movq	%[__fq0] ,%%rax				\n\t"\
 			"movq	%[__p2]  ,%%rbx				\n\t"\
@@ -566,9 +569,8 @@ opcount - umulh adds 5 mul, 3 fma, 5 add, 1 round:
 			"addq	%%rdx,%%rcx		\n\t"\
 			"addq	%%rcx,%%rax		\n\t"\
 			"movq	%%rax,%[__result]	\n\t"\
-			:					/* outputs: none */\
+			: [__result] "=m" (r)	/* outputs: the template stores into these */\
 			: [__fq0] "m" (dptr)	/* All inputs from memory addresses here */\
-			 ,[__result] "m" (r)	\
 			: "cc","memory","k0","k1","k2","k3","k4","k5","k6","k7","cl","rax","rbx","rcx","rdx","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15","xmm30","xmm31"	/* Clobbered registers */\
 		);
 

@@ -214,9 +214,13 @@ int radix40_ditN_cy_dif1(double a[], int n, int nwt, int nwt_bits, double wt0[],
 
   #if !defined(MULTITHREAD) && defined(USE_SSE2)
 	int incr;
-	const int incr_long = 1;	// Radix-40 too small for long|med|short increments, just set nonzero for all but hiacc mode
-  // Have no specialized HIACC carry macro in USE_AVX512 and ARMv8 SIMD, so use "goes to 11" in LOACC mode via an incr_hiacc = 1:
-  #if defined(USE_AVX512) || defined(USE_ARM_V8_SIMD)
+	const int incr_long = RADIX>>2;	// incr = #carry-macro calls between re-seeds of the chained DWT weights in the SSE2/ARMv8 LOACC carry:
+  // RADIX>>2 = 10 means one seed per block. AVX and AVX-512 only test incr for 0-or-not, where 0 selects the HIACC carry macros.
+  // ARMv8 and AVX-512 have no HIACC carry macro, so use a nonzero incr_hiacc to stay in LOACC mode; on ARMv8 it is
+  // also the re-seed interval, short enough to keep the roundoff of the chained weights in check near pmax (#410):
+  #if defined(USE_ARM_V8_SIMD)
+	const int incr_hiacc = 2;
+  #elif defined(USE_AVX512)
 	const int incr_hiacc = 1;
   #else
 	const int incr_hiacc = 0;
@@ -1640,9 +1644,13 @@ void radix40_dit_pass1(double a[], int n)
 	  #endif
 	  #ifdef USE_SSE2
 		int incr;
-		const int incr_long = 1;	// Radix-40 too small for long|med|short increments, just set nonzero for all but hiacc mode
-	  // Have no specialized HIACC carry macro in USE_AVX512 and ARMv8 SIMD, so use "goes to 11" in LOACC mode via an incr_hiacc = 1:
-	  #if defined(USE_AVX512) || defined(USE_ARM_V8_SIMD)
+		const int incr_long = RADIX>>2;	// incr = #carry-macro calls between re-seeds of the chained DWT weights in the SSE2/ARMv8 LOACC carry:
+	  // RADIX>>2 = 10 means one seed per block. AVX and AVX-512 only test incr for 0-or-not, where 0 selects the HIACC carry macros.
+	  // ARMv8 and AVX-512 have no HIACC carry macro, so use a nonzero incr_hiacc to stay in LOACC mode; on ARMv8 it is
+	  // also the re-seed interval, short enough to keep the roundoff of the chained weights in check near pmax (#410):
+	  #if defined(USE_ARM_V8_SIMD)
+		const int incr_hiacc = 2;
+	  #elif defined(USE_AVX512)
 		const int incr_hiacc = 1;
 	  #else
 		const int incr_hiacc = 0;

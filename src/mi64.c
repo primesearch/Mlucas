@@ -307,6 +307,31 @@ void	mi64_clear(uint64 x[], uint32 len)
 	}
 }
 
+
+/* Reverse the byte order of each of the [len] 64-bit limbs of x[] in place. Applying it twice restores the original.*/
+#ifdef __CUDA_ARCH__
+__device__
+#endif
+void	mi64_bswap(uint64 x[], uint32 len)
+{
+	uint32 i;
+  #if !defined(__CUDA_ARCH__) && (defined(__GNUC__) || defined(__clang__))
+	for(i = 0; i < len; ++i) {
+		x[i] = __builtin_bswap64(x[i]);
+	}
+  #else
+	uint64 v;
+	for(i = 0; i < len; ++i) {
+		v = x[i];
+		x[i] = ((v & 0x00000000000000FFull) << 56) | ((v & 0x000000000000FF00ull) << 40)
+		     | ((v & 0x0000000000FF0000ull) << 24) | ((v & 0x00000000FF000000ull) <<  8)
+		     | ((v & 0x000000FF00000000ull) >>  8) | ((v & 0x0000FF0000000000ull) >> 24)
+		     | ((v & 0x00FF000000000000ull) >> 40) | ((v & 0xFF00000000000000ull) >> 56);
+	}
+  #endif
+}
+
+
 /*******************/
 
 /*
@@ -334,7 +359,7 @@ uint64	mi64_shl(const uint64 x[], uint64 y[], uint32 nshift, uint32 len)
 	if(nwshift >= len) {
 		// If nwshift == len, save low word in lo64...
 		if(nwshift == len) {
-			lo64 = x[0];
+			lo64 = x[0] << rembits;
 		}
 		// ... because after this next line, we can only distinguish between (nwhsift < len) and (nwshift >= len):
 		nwshift = len;
@@ -456,8 +481,14 @@ void	mi64_shlc(const uint64 x[], uint64 y[], uint32 nbits, uint32 nshift, uint32
 		if(cy) {
 			if(nwshift < len)
 				cy = mi64_sub_scalar(y+nwshift,cy,y+nwshift,len-nwshift);
-			// In Fermat-mod case, if high bits happen to = 0, must (mod Fm) by adding borrow = 1 back into low limb:
-			ASSERT(mi64_sub_scalar(y,cy,y,len) == 0ull, "Nonzero carryout of (mod Fm) low-limb incrementing!");
+			/* In Fermat-mod case, if high bits happen to = 0, must (mod Fm) by adding borrow = 1 back into low limb.
+			A borrow out of the [nbits]-wide subtract means the exact value (y - u) is negative, and y[] holds it in
+			two's-complement form, i.e. as (y - u) + 2^nbits. Reducing (mod 2^nbits+1) means adding the modulus, so
+			what still needs adding is the +1 - the code here used to *subtract* 1 instead (contra this comment),
+			leaving every underflow result 2 too small. The lone case where this add itself carries out of the
+			[nbits]-wide result is the exact value 2^nbits == -1 (mod Fm), which is not representable in nbits bits
+			and is correctly left encoded as 0 - so no assertion on the carryout: */
+			if(cy) mi64_add_scalar(y,cy,y,len);
 		}
 	} else {
 		cy = mi64_add(y, u, y, nwshift);	ASSERT(cy == 0ull, "Nonzero carryout of nonoverlapping vector add!");
@@ -619,7 +650,7 @@ uint64	mi64_shrl(const uint64 x[], uint64 y[], uint32 nshift, uint32 len, uint32
 	But user has specified output_len = 16, meaning they want at most 1024 bits of x[], so only copy that many and exit.
 	So allow output_len to be 1 limb smaller than 17 as a fudge factor to handle arbitrary in-word copy-bit boundaries:
 	*/
-	ASSERT(output_len >= (len-nwshift)-1, "mi64_shrl: output_len must be large enough to hold result!");
+	ASSERT(nwshift >= len || output_len >= (len-nwshift)-1, "mi64_shrl: output_len must be large enough to hold result!");
 	// Special-casing for 0 shift count:
 	if(!nshift) {
 		if(x != y) {
@@ -632,7 +663,7 @@ uint64	mi64_shrl(const uint64 x[], uint64 y[], uint32 nshift, uint32 len, uint32
 	if(nwshift >= len) {
 		// If nwshift == len, save high word in hi64...
 		if(nwshift == len) {
-			hi64 = x[len-1];
+			hi64 = x[len-1] >> rembits;
 		}
 		// ... because after this next line, we can only distinguish between (nwshift < len) and (nwshift >= len):
 		nwshift = len;
@@ -643,6 +674,8 @@ uint64	mi64_shrl(const uint64 x[], uint64 y[], uint32 nshift, uint32 len, uint32
 	if(nwshift && (nwshift < len)) {
 		hi64 = x[nwshift-1];
 	}
+	if(!nwshift && rembits)	// 0 < nshift < 64: the off-shifted bits are the low (rembits) bits of x[0]
+		hi64 = x[0] << (64-rembits);
 	if(!rembits) {	// Whole-word shift:
 		for(i = 0; i < len-nwshift; i++) {
 			y[i] = x[i+nwshift];
@@ -1750,7 +1783,7 @@ __device__
 #endif
 void mi64_set_bit(uint64 x[], uint32 bit, uint32 len, uint32 val)
 {
-	if(!len || (val > 2) || (bit > (len<<6))) return;
+	if(!len || (val > 1) || (bit >= (len<<6))) return;
 	// First zero the target bit:
 	uint32 s = (bit & 63), word = bit>>6;
 	uint64 mask = ~(1ull << s);
@@ -1766,7 +1799,7 @@ __device__
 #endif
 void mi64_flip_bit(uint64 x[], uint32 bit, uint32 len)
 {
-	if(!len || bit > (len<<6)) return;
+	if(!len || bit >= (len<<6)) return;
 	uint64 mask = 1ull << (bit & 63);
 	x[bit>>6] ^= mask;
 }
@@ -1853,8 +1886,8 @@ o The input vector x[] has a suitable amount of 0-padding at the high end. MD5 t
 Returns:
 1. The 128-bit hash as a 16-char little-endian (LSbyte in 0-element) in the md5_str arg;
 2. [optionally, if a non-null md5[]-pointer is supplied] the hash in the low 2 words of the
-	input-arg md5[], using whatever endianness the underlying platform uses for its integer types.
-
+	input-arg md5[], as md5[0] = state[1]:state[0], md5[1] = state[3]:state[2], i.e. the same numerical
+	values on little- and big-endian platforms.
 NOTE: Declare x[] non-const to enable message-preprocessing, but restore x to its input value prior to return.
 */
 // Macro for leftrotate function - in the present case prefer this to my util.c:cshft32 utility
@@ -1863,9 +1896,6 @@ NOTE: Declare x[] non-const to enable message-preprocessing, but restore x to it
 
 #ifdef __CUDA_ARCH__
 __device__
-#endif
-#ifdef USE_BIG_ENDIAN
-	#error Need big-endian implementation of mi64_md5!
 #endif
 void mi64_md5(uint64 x[], uint32 len, uint64 md5[], char*const md5_str)
 {
@@ -1906,10 +1936,12 @@ void mi64_md5(uint64 x[], uint32 len, uint64 md5[], char*const md5_str)
 	// Initialize the 128-bit state:
 	uint32 state[4] = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476};	// {a0,b0,c0,d0}
 	// Process the message in successive 512-bit chunks -
-	// We alias our 64-bit input vector x to a 32-bit pointer into each chunk to ease the indexing here:
-	uint32 *M;
+	// Each 64-bit input word is split into two 32-bit message words, low half first, via shifts
+	uint32 M[16];
 	for(j = 0; j < nword; j += 8) {	// for each 512-bit chunk of padded message do
-		M = (uint32*)(x + j);	// break chunk into sixteen 32-bit words M[0,...,15]
+		for(i = 0; i < 8; i++) {	// break chunk into sixteen 32-bit words M[0,...,15]
+			M[2*i] = (uint32)x[j+i];	M[2*i+1] = (uint32)(x[j+i] >> 32);
+		}
 		// Initialize hash value for this chunk:
 		uint32 A = state[0], B = state[1], C = state[2], D = state[3];	// {A,B,C,D} = {a0,b0,c0,d0}
 		// Inner loop of 4 processing rounds which modify the 128-bit state:
@@ -1937,8 +1969,8 @@ void mi64_md5(uint64 x[], uint32 len, uint64 md5[], char*const md5_str)
 	}
 	// If caller provided an md5[] arg, write state to that in 2 x uint64 form:
 	if(md5) {
-		M = (uint32*)md5;
-		for(i = 0; i < 4; i++) { M[i] = state[i]; }
+		md5[0] = ((uint64)state[1] << 32) | (uint64)state[0];
+		md5[1] = ((uint64)state[3] << 32) | (uint64)state[2];
 	}
 	// Output in char[16]-form is in little-endian:
 	sprintf(md5_str,"%u%u%u%u",state[3],state[2],state[1],state[0]);
@@ -6224,11 +6256,10 @@ uint64 radix_power64(const uint64 q, const uint64 qinv, uint32 n)
 			"cmovcq %%rbx,%%rax	\n\t"/* if CF = 1 (CMPSD = true), overwrite dest (rax = itmp64-q) with source (rbx = itmp64+q), else leave dest = itmp64-q. */\
 		"rad_pow64_end: 	\n\t"\
 			"movq	%%rax,%[__itmp64]	\n\t"\
-		:	/* outputs: none */\
+		: [__itmp64] "=m" (itmp64)	/* outputs: the template stores into these */\
 		: [__fquo] "m" (fquo)	/* All inputs from memory addresses here */\
 		 ,[__rnd] "m" (rnd)	\
 		 ,[__q] "m" (q)	\
-		 ,[__itmp64] "m" (itmp64)	\
 		: "cc","memory","rax","rbx","rcx","rdx","xmm0","xmm1"	/* Clobbered registers */\
 		);
 
@@ -6389,11 +6420,10 @@ int mi64_is_div_by_scalar64(const uint64 x[], uint64 q, uint32 len)
 	"jnz loop_start 	\n\t"/* loop1 end; continue is via jump-back if rcx != 0 */\
 
 		"movq	%%rdx,%[__cy]	\n\t"\
-		:	/* outputs: none */\
+		: [__cy] "=m" (cy)	/* outputs: the template stores into these */\
 		: [__q] "m" (q)	/* All inputs from memory addresses here */\
 		 ,[__qinv] "m" (qinv)	\
 		 ,[__x] "m" (x)	\
-		 ,[__cy] "m" (cy)	\
 		 ,[__len] "m" (len)	\
 		: "cc","memory","rax","rbx","rcx","rdx","rsi","rdi","r10"	/* Clobbered registers */\
 		);
@@ -6419,11 +6449,10 @@ int mi64_is_div_by_scalar64(const uint64 x[], uint64 q, uint32 len)
 	"jnz loop_start 	\n\t"/* loop1 end; continue is via jump-back if rcx != 0 */\
 
 		"movq	%%rdx,%[__cy]	\n\t"\
-		:	/* outputs: none */\
+		: [__cy] "=m" (cy)	/* outputs: the template stores into these */\
 		: [__q] "m" (q)	/* All inputs from memory addresses here */\
 		 ,[__qinv] "m" (qinv)	\
 		 ,[__x] "m" (x)	\
-		 ,[__cy] "m" (cy)	\
 		 ,[__len] "m" (len)	\
 		: "cc","memory","rax","rbx","rcx","rdx","rsi","rdi","r10"	/* Clobbered registers */\
 		);
@@ -6438,9 +6467,7 @@ int mi64_is_div_by_scalar64(const uint64 x[], uint64 q, uint32 len)
 int mi64_is_div_by_scalar64_x4(const uint64 x[], uint64 q0, uint64 q1, uint64 q2, uint64 q3, uint32 len)
 {
 	int retval = 0;
-#ifndef YES_ASM
 	uint64 tmp0,tmp1,tmp2,tmp3;
-#endif
 #if MI64_ISDIV_X4_DBG
 	int dbg = 0;
 #endif
@@ -6448,9 +6475,8 @@ int mi64_is_div_by_scalar64_x4(const uint64 x[], uint64 q0, uint64 q1, uint64 q2
 	uint32 nshift0,nshift1,nshift2,nshift3;
 	uint64 qinv0,qinv1,qinv2,qinv3,cy0,cy1,cy2,cy3;
 
-	ASSERT((len == 0), "0 length!");
+	ASSERT((len != 0), "0 length!");	// v21: condition was inverted (== 0), aborting on every legitimate call
 	trailx = trailz64(x[0]);
-	ASSERT(trailx < 64, "0 low word!");
 
 	/* q must be odd for Montgomery-style modmul to work, so first shift off any low 0s: */
 	nshift0 = trailz64(q0);
@@ -6462,7 +6488,7 @@ int mi64_is_div_by_scalar64_x4(const uint64 x[], uint64 q0, uint64 q1, uint64 q2
 	q1 >>= nshift1;
 	q2 >>= nshift2;
 	q3 >>= nshift3;
-	ASSERT(q1 > 1 && q1 > 1 && q2 > 1 && q3 > 1 , "modulus must be > 1!");
+	ASSERT(q0 > 1 && q1 > 1 && q2 > 1 && q3 > 1 , "modulus must be > 1!");
 	ASSERT(q0 & 1 && q1 & 1 && q2 & 1 && q3 & 1 , "even modulus!");
 
 	qinv0 = (q0+q0+q0) ^ (uint64)2;
@@ -6476,7 +6502,10 @@ int mi64_is_div_by_scalar64_x4(const uint64 x[], uint64 q0, uint64 q1, uint64 q2
 		qinv3 = qinv3*((uint64)2 - q3*qinv3);
 	}
 
-#ifndef YES_ASM
+	// The YES_ASM arm below is not a 4-modulus loop: it is the length-folded single-modulus loop of
+	// mi64_is_div_by_scalar64_u4 (lane j walks only the j-th quarter of x[], with crossed qinv pairings,
+	// and assumes len%4 == 0), so it reports false divisibility. Always use the portable C loop:
+#if 1
 	cy0 = cy1 = cy2 = cy3 = (uint64)0;
 	for(i = 0; i < len; ++i) {
 		tmp0 = x[i] - cy0;			tmp1 = x[i] - cy1;			tmp2 = x[i] - cy2;			tmp3 = x[i] - cy3;
@@ -6526,7 +6555,10 @@ int mi64_is_div_by_scalar64_x4(const uint64 x[], uint64 q0, uint64 q1, uint64 q2
 	"jnz loop4x 	\n\t"/* loop1 end; continue is via jump-back if rcx != 0 */\
 
 		"movq	%%rdi,%[__cy0]	\n\t	movq	%%r8 ,%[__cy1]	\n\t	movq	%%r9 ,%[__cy2]	\n\t	movq	%%rdx,%[__cy3]	\n\t"\
-	:	/* outputs: none */\
+	: [__cy0] "=m" (cy0)	/* outputs: the template stores into these */\
+	 ,[__cy1] "=m" (cy1)\
+	 ,[__cy2] "=m" (cy2)\
+	 ,[__cy3] "=m" (cy3)\
 	: [__q0] "m" (q0)	/* All inputs from memory addresses here */\
 	 ,[__q1] "m" (q1)	\
 	 ,[__q2] "m" (q2)	\
@@ -6536,10 +6568,6 @@ int mi64_is_div_by_scalar64_x4(const uint64 x[], uint64 q0, uint64 q1, uint64 q2
 	 ,[__qinv2] "m" (qinv2)	\
 	 ,[__qinv3] "m" (qinv3)	\
 	 ,[__x] "m" (x)	\
-	 ,[__cy0] "m" (cy0)	\
-	 ,[__cy1] "m" (cy1)	\
-	 ,[__cy2] "m" (cy2)	\
-	 ,[__cy3] "m" (cy3)	\
 	 ,[__len] "m" (len)	\
 	: "cc","memory","rax","rcx","rdx","rdi","r8","r9","r10","r11","r12","r13","r14","r15"	/* Clobbered registers */\
 	);
@@ -6629,12 +6657,11 @@ ASSERT(!nshift, "2-way folded ISDIV requires odd q!");
 	"jnz loop2a 	\n\t"/* loop1 end; continue is via jump-back if rcx != 0 */\
 
 		"movq	%%rdi,%[__cy0]	\n\t	movq	%%rdx,%[__cy1]	"\
-		:	/* outputs: none */\
+		: [__cy0] "=m" (cy0)	/* outputs: the template stores into these */\
+		 ,[__cy1] "=m" (cy1)\
 		: [__q] "m" (q)	/* All inputs from memory addresses here */\
 		 ,[__qinv] "m" (qinv)	\
 		 ,[__x] "m" (x)	\
-		 ,[__cy0] "m" (cy0)	\
-		 ,[__cy1] "m" (cy1)	\
 		 ,[__len] "m" (len)	\
 		: "cc","memory","rax","rbx","rcx","rdx","rsi","rdi","r10","r11","r12"		/* Clobbered registers */\
 		);
@@ -6761,14 +6788,13 @@ ASSERT(!nshift, "4-way folded ISDIV requires odd q!");
 	"subq	$1,%%rcx \n\t"\
 	"jnz loop4u 	\n\t"/* loop1 end; continue is via jump-back if rcx != 0 */\
 		"movq	%%rdi,%[__cy0]	\n\t	movq	%%r8 ,%[__cy1]	\n\t	movq	%%r9 ,%[__cy2]	\n\t	movq	%%rax,%[__cy3]	\n\t"\
-	:	/* outputs: none */\
+	: [__cy0] "=m" (cy0)	/* outputs: the template stores into these */\
+	 ,[__cy1] "=m" (cy1)\
+	 ,[__cy2] "=m" (cy2)\
+	 ,[__cy3] "=m" (cy3)\
 	: [__q] "m" (q)	/* All inputs from memory addresses here */\
 	 ,[__qinv] "m" (qinv)	\
 	 ,[__x] "m" (x)	\
-	 ,[__cy0] "m" (cy0)	\
-	 ,[__cy1] "m" (cy1)	\
-	 ,[__cy2] "m" (cy2)	\
-	 ,[__cy3] "m" (cy3)	\
 	 ,[__len] "m" (len)	\
 	: "cc","memory","rax","rbx","rcx","rdx","rsi","rdi","r8","r9","r10","r11","r12","r13","r14","r15"	/* Clobbered registers */\
 	);
@@ -6809,14 +6835,13 @@ ASSERT(!nshift, "4-way folded ISDIV requires odd q!");
 	"subq	$1,%%rcx \n\t"\
 	"jnz loop4u 	\n\t"/* loop1 end; continue is via jump-back if rcx != 0 */\
 		"movq	%%rdi,%[__cy0]	\n\t	movq	%%r8 ,%[__cy1]	\n\t	movq	%%r9 ,%[__cy2]	\n\t	movq	%%rdx,%[__cy3]	\n\t"\
-	:	/* outputs: none */\
+	: [__cy0] "=m" (cy0)	/* outputs: the template stores into these */\
+	 ,[__cy1] "=m" (cy1)\
+	 ,[__cy2] "=m" (cy2)\
+	 ,[__cy3] "=m" (cy3)\
 	: [__q] "m" (q)	/* All inputs from memory addresses here */\
 	 ,[__qinv] "m" (qinv)	\
 	 ,[__x] "m" (x)	\
-	 ,[__cy0] "m" (cy0)	\
-	 ,[__cy1] "m" (cy1)	\
-	 ,[__cy2] "m" (cy2)	\
-	 ,[__cy3] "m" (cy3)	\
 	 ,[__len] "m" (len)	\
 	: "cc","memory","rax","rbx","rcx","rdx","rsi","rdi","r8","r9","r10","r11","r12","r13","r14","r15"	/* Clobbered registers */\
 	);
@@ -6868,7 +6893,6 @@ uint64 mi64_div_by_scalar64(const uint64 x[], uint64 q, uint32 len, uint64 y[])
 #endif
 	uint32 i,nshift,lshift = -1,ptr_incr;
 	uint64 qinv,tmp = 0,bw,cy,lo,rem64,rem_save = 0,itmp64,mask,*iptr;
-	double fquo,fqinv;
 /* Debug:
 printf("x[]/q, quotient q = %" PRIu64 ", base b = 2^64\n",q);
 for(i = 0; i < len; i++)
@@ -6987,42 +7011,35 @@ printf("\n");
 	#endif
 	}
 
-	// Prepare to transform back out of "Montgomery space" ... first compute B^2 mod q using successive FP approximation:
-	// Compute how many 2^48s there are in the quotient 2^96/q:
-	fqinv = 1.0/q;
-
-	// If len = 1, simply return x[0] % q = tmp % q:
+	// If len == 1, return the exact remainder x[0] mod q = tmp mod q directly.
+	//
+	// This path formerly used an FP approximation (fquo = tmp/q) plus a fragile magic-constant
+	// "nudge" to repair round-off when the true quotient landed at 0.99999999999999 instead of
+	// 1.0 (see https://github.com/primesearch/Mlucas/issues/18 and #94). That nudge was both
+	// hardware-dependent and incomplete: it repaired only the specific 1-ULP-below-1.0 case, and
+	// while the remainder was always corrected by the exact `tmp % q` fallback, the FP-derived
+	// quotient itmp64 (returned in y[0]) was NOT, so a wrong quotient could slip through undetected.
+	// A single hardware integer divide yields the exact quotient AND remainder with no round-off,
+	// and is no slower in this once-per-call scalar tail (the old code already performed a `tmp % q`
+	// divide just for its self-check). The compiler fuses the `/` and `%` into one machine divide.
+	//
+	// Correctness of the nshift (even-modulus) restore below: here q is the odd part (q_odd) of the
+	// original modulus q_orig = q_odd << nshift, and tmp = x[0] >> nshift, rem_save = x[0] & (2^nshift-1),
+	// so x[0] = tmp*2^nshift + rem_save. Then
+	//     x[0] / q_orig = tmp / q_odd   (exactly), since the fractional part
+	//     rem_save + (tmp % q_odd)*2^nshift < 2^nshift + (q_odd-1)*2^nshift = q_orig,
+	// and x[0] mod q_orig = (tmp % q_odd) << nshift + rem_save. Thus the quotient needs no shift-restore
+	// and the remainder restore matches the multi-word paths.
 	if(len == 1) {
-		fquo = tmp*fqinv;
-		itmp64 = (uint64)fquo;
-		rem64 = tmp - q*itmp64;
-		// May need a 2nd pass to clean up any ROE in 1st iteration, and
-		// must account for ROE which leads to a borrow in the above subtraction to get rem64:
-		if(rem64 > tmp) {	// Had a borrow
-			fquo = -rem64*fqinv + 1;	// Add one to FP quotient to effectround-toward-zero
-			itmp64 -= (uint64)fquo;
-			rem64 = rem64 + q*(uint64)fquo;
-		} else {
-			fquo = rem64*fqinv;
-			if(fquo >= 0.99999999999999 && fquo < 1.0) { // CXC: Give fquo a tiny push if we are in the 2nd pass, to ensure a 0.9999999999999 value actually gets to 1.0;
-				fprintf(stderr,"WARNING: floating point round-off error, %" PRIu64 " * %1.16f = %1.16f (should be an integer)\n", rem64, fqinv, fquo);
-				fquo += 0.00000000000001; // see https://github.com/primesearch/Mlucas/issues/18
-			}
-			itmp64 += (uint64)fquo;
-			rem64 = rem64 - q*(uint64)fquo;
-		}
-		if(rem64 != tmp%q) {
-			fprintf(stderr,"WARNING: Bad floating-point mod in mi64_div_by_scalar64! x = %" PRIu64 ", q = %" PRIu64 ": exact remainder = %" PRIu64 ", FP gives %" PRIu64 ".\n",x[0],q,tmp%q,rem64);
-			rem64 = tmp%q;	// Replace FP-approximation result with exact
-		}
-		if(y) {
-			y[0] = itmp64;
-		}
-		if(nshift) {	// Mar 2015: BUG: Had left this restore-off-shifted-portion-to-remainder snip out of (len == 1) special-casing
+		rem64 = tmp % q;			// Exact remainder (hardware integer divide)
+		if(y) y[0] = tmp / q;		// Exact quotient (fused with the mod above into one divide)
+		if(nshift) {	// Restore off-shifted low bits of the true remainder (Mar 2015 bugfix, retained):
 			rem64 = (rem64 << nshift) + rem_save;
 		}
 		return rem64;
 	}
+
+	// Multi-word paths transform back out of "Montgomery space" via an exact-integer radix power:
 
 	if(!nshift) {	// Odd modulus uses Algo A
 		// Compute radix-power; no add-1 here since use scaled-remainder Algorithm B:
@@ -7228,12 +7245,11 @@ See similar behavior for 4-way-split version of the algorithm.
 	"subq	$1,%%rcx \n\t"\
 	"jnz loop2b 	\n\t"/* loop1 end; continue is via jump-back if rcx != 0 */\
 		"movq	%%rdi,%[__cy0]	\n\t	movq	%%rdx,%[__cy1]	\n\t"\
-		:	/* outputs: none */\
+		: [__cy0] "=m" (cy0)	/* outputs: the template stores into these */\
+		 ,[__cy1] "=m" (cy1)\
 		: [__q] "m" (q)	/* All inputs from memory addresses here */\
 		 ,[__qinv] "m" (qinv)	\
 		 ,[__x] "m" (x)	\
-		 ,[__cy0] "m" (cy0)	\
-		 ,[__cy1] "m" (cy1)	\
 		 ,[__len2] "m" (len2)	\
 		: "cc","memory","rax","rbx","rcx","rdx","rsi","rdi","r10","r11","r12"		/* Clobbered registers */\
 		);
@@ -7256,10 +7272,10 @@ See similar behavior for 4-way-split version of the algorithm.
 		"movq	%[__qinv],%%rbx		\n\t"\
 		"movslq	%[__len2],%%rcx		\n\t"/* ASM loop structured as for(j = len2-1; j != 0; --j){...} */\
 		"leaq	(%%r10,%%rcx,8),%%r11	\n\t"/* x + len2 */\
+		"movq	(%%r10),%%rax		\n\t	movq	(%%r11),%%r12	\n\t"/* SHRD allows mem-ref only in DEST, so preload x[i],x[j] - before the jz, which the len2 == 1 case takes */\
 		"subq	$1,%%rcx	\n\t"\
 	/* Jan 2021: Changed jump labels loop2c -> 42 and loop2c_b0 -> 43 and corr. jumps to 42b,43f to fix Clang-9 compile error: */\
 	"jz 43f 	\n\t"/* check rsi == 0 ? here and if so, don't exec the loop. */
-		"movq	(%%r10),%%rax		\n\t	movq	(%%r11),%%r12	\n\t"/* SHRD allows mem-ref only in DEST, so preload x[i],x[j] */\
 	"42:		\n\t"\
 		"movq	%%rcx,%%r15			\n\t"/* Move loop counter out of CL... */\
 		"movslq	%[__n],%%rcx		\n\t"/* ...and move shift count in. */\
@@ -7290,12 +7306,11 @@ See similar behavior for 4-way-split version of the algorithm.
 		"andq	%%rsi,%%rdi			\n\t	andq	%%rsi,%%rdx		\n\t"/* q & (-cy0|1) */\
 		"addq	%%rdi,%%rax			\n\t	addq	%%rdx,%%r12		\n\t"/* cy0|1 = tmp0|1 + ((-cy0|1)&q) */\
 		"movq	%%rax,%[__cy0]		\n\t	movq	%%r12,%[__cy1]	\n\t"\
-		:	/* outputs: none */\
+		: [__cy0] "=m" (cy0)	/* outputs: the template stores into these */\
+		 ,[__cy1] "=m" (cy1)\
 		: [__q] "m" (q)	/* All inputs from memory addresses here */\
 		 ,[__qinv] "m" (qinv)	\
 		 ,[__x] "m" (x)	\
-		 ,[__cy0] "m" (cy0)	\
-		 ,[__cy1] "m" (cy1)	\
 		 ,[__len2] "m" (len2)	\
 		 ,[__n] "m" (nshift)	\
 		 ,[__iptr0] "m" (iptr0)	/* Output pointers (will both point to itmp64 if no quotient desired.) */\
@@ -7391,14 +7406,13 @@ See similar behavior for 4-way-split version of the algorithm.
 	"subq	$1,%%rcx	\n\t"\
 	"jnz loop2d			\n\t"/* loop1 end; continue is via jump-back if rcx != 0 */\
 		"movq	%%rdi,%[__cy0]	\n\t	movq	%%rdx,%[__cy1]	"\
-		:	/* outputs: none */\
+		: [__cy0] "+m" (cy0)	/* outputs: the template stores into these */\
+		 ,[__cy1] "+m" (cy1)\
 		: [__q] "m" (q)	/* All inputs from memory addresses here */\
 		 ,[__qinv] "m" (qinv)	\
 		 ,[__iptr0] "m" (iptr0)	/* Input pointers (point to x,x+len2 if q odd, y,y+len2 if q even) */\
 		 ,[__iptr1] "m" (iptr1)	\
 		 ,[__y] "m" (y)	\
-		 ,[__cy0] "m" (cy0)	\
-		 ,[__cy1] "m" (cy1)	\
 		 ,[__len2] "m" (len2)	\
 		: "cc","memory","rax","rbx","rcx","rdx","rsi","rdi","r8","r9","r10","r11","r12","r13","r14"		/* Clobbered registers */\
 		);
@@ -7429,14 +7443,13 @@ See similar behavior for 4-way-split version of the algorithm.
 	"subq	$1,%%rcx	\n\t"\
 	"jnz loop2d			\n\t"/* loop1 end; continue is via jump-back if rcx != 0 */\
 		"							\n\t	movq	%%rdx,%[__cy1]	"/* Only useful carryout is cy1, check-equal-to-zero */\
-		:	/* outputs: none */\
+		: [__cy1] "+m" (cy1)	/* outputs: the template stores into these */\
 		: [__q] "m" (q)	/* All inputs from memory addresses here */\
 		 ,[__qinv] "m" (qinv)	\
 		 ,[__iptr0] "m" (iptr0)	/* Input pointers (point to x,x+len2 if q odd, y,y+len2 if q even) */\
 		 ,[__iptr1] "m" (iptr1)	\
 		 ,[__y] "m" (y)	\
 		 ,[__cy0] "m" (cy0)	\
-		 ,[__cy1] "m" (cy1)	\
 		 ,[__len2] "m" (len2)	\
 		: "cc","memory","rax","rbx","rcx","rdx","rsi","r8","r9","r10","r11","r12","r13","r14"		/* Clobbered registers */\
 		);
@@ -7669,14 +7682,13 @@ uint64 mi64_div_by_scalar64_u4(uint64 x[], uint64 q, uint32 lenu, uint64 y[])
 	"subq	$1,%%rcx \n\t"\
 	"jnz 0b \n\t"/* loop1 end; continue is via jump-back if rcx != 0 */\
 		"movq	%%rdi,%[__cy0]	\n\t	movq	%%r8 ,%[__cy1]	\n\t	movq	%%r9 ,%[__cy2]	\n\t	movq	%%rax,%[__cy3]	\n\t"\
-	:	/* outputs: none */\
+	: [__cy0] "=m" (cy0)	/* outputs: the template stores into these */\
+	 ,[__cy1] "=m" (cy1)\
+	 ,[__cy2] "=m" (cy2)\
+	 ,[__cy3] "=m" (cy3)\
 	: [__q] "m" (q)	/* All inputs from memory addresses here */\
 	 ,[__qinv] "m" (qinv)	\
 	 ,[__x] "m" (iptr0)	\
-	 ,[__cy0] "m" (cy0)	\
-	 ,[__cy1] "m" (cy1)	\
-	 ,[__cy2] "m" (cy2)	\
-	 ,[__cy3] "m" (cy3)	\
 	 ,[__len] "m" (len)	\
 	: "cc","memory","rax","rbx","rcx","rdx","rsi","rdi","r8","r9","r10","r11","r12","r13","r14","r15"	/* Clobbered registers */\
 	);
@@ -7731,14 +7743,13 @@ uint64 mi64_div_by_scalar64_u4(uint64 x[], uint64 q, uint32 lenu, uint64 y[])
 	"subq	$1,%%rcx \n\t"\
 	"jnz 0b	\n\t"/* loop1 end; continue is via jump-back if rcx != 0 */\
 		"movq	%%rdi,%[__cy0]	\n\t	movq	%%r8 ,%[__cy1]	\n\t	movq	%%r9 ,%[__cy2]	\n\t	movq	%%rdx,%[__cy3]	\n\t"\
-		:	/* outputs: none */\
+		: [__cy0] "=m" (cy0)	/* outputs: the template stores into these */\
+		 ,[__cy1] "=m" (cy1)\
+		 ,[__cy2] "=m" (cy2)\
+		 ,[__cy3] "=m" (cy3)\
 		: [__q] "m" (q)	/* All inputs from memory addresses here */\
 		 ,[__qinv] "m" (qinv)	\
 		 ,[__x] "m" (x)	\
-		 ,[__cy0] "m" (cy0)	\
-		 ,[__cy1] "m" (cy1)	\
-		 ,[__cy2] "m" (cy2)	\
-		 ,[__cy3] "m" (cy3)	\
 		 ,[__len] "m" (len)	\
 		: "cc","memory","rax","rbx","rcx","rdx","rsi","rdi","r8","r9","r10","r11","r12","r13","r14","r15"	/* Clobbered registers */\
 		);
@@ -7808,14 +7819,13 @@ uint64 mi64_div_by_scalar64_u4(uint64 x[], uint64 q, uint32 lenu, uint64 y[])
 		"addq	%%r9 ,%%r12			\n\t	addq	%%rdx,%%r13		\n\t"/* cy2|3 = tmp2|3 + ((-cy2|3)&q) */\
 		"movq	%%rax,%[__cy0]		\n\t	movq	%%r11,%[__cy1]	\n\t"\
 		"movq	%%r12,%[__cy2]		\n\t	movq	%%r13,%[__cy3]	\n\t"\
-		:	/* outputs: none */\
+		: [__cy0] "+m" (cy0)	/* outputs: the template stores into these */\
+		 ,[__cy1] "+m" (cy1)\
+		 ,[__cy2] "+m" (cy2)\
+		 ,[__cy3] "+m" (cy3)\
 		: [__q] "m" (q)	/* All inputs from memory addresses here */\
 		 ,[__qinv] "m" (qinv)	\
 		 ,[__x] "m" (x)	\
-		 ,[__cy0] "m" (cy0)	\
-		 ,[__cy1] "m" (cy1)	\
-		 ,[__cy2] "m" (cy2)	\
-		 ,[__cy3] "m" (cy3)	\
 		 ,[__len4] "m" (len4)	\
 		 ,[__n] "m" (nshift)	\
 		: "cc","memory","rax","rbx","rcx","rdx","rsi","rdi","r8","r9","r10","r11","r12","r13","r14","r15"	/* Clobbered registers */\
@@ -7895,14 +7905,13 @@ uint64 mi64_div_by_scalar64_u4(uint64 x[], uint64 q, uint32 lenu, uint64 y[])
 		"addq	%%r9 ,%%r12			\n\t	addq	%%rdx,%%r13		\n\t"/* cy2|3 = tmp2|3 + ((-cy2|3)&q) */\
 		"movq	%%rax,%[__cy0]		\n\t	movq	%%r11,%[__cy1]	\n\t"\
 		"movq	%%r12,%[__cy2]		\n\t	movq	%%r13,%[__cy3]	\n\t"\
-		:	/* outputs: none */\
+		: [__cy0] "+m" (cy0)	/* outputs: the template stores into these */\
+		 ,[__cy1] "+m" (cy1)\
+		 ,[__cy2] "+m" (cy2)\
+		 ,[__cy3] "+m" (cy3)\
 		: [__q] "m" (q)	/* All inputs from memory addresses here */\
 		 ,[__qinv] "m" (qinv)	\
 		 ,[__x] "m" (x)	\
-		 ,[__cy0] "m" (cy0)	\
-		 ,[__cy1] "m" (cy1)	\
-		 ,[__cy2] "m" (cy2)	\
-		 ,[__cy3] "m" (cy3)	\
 		 ,[__len4] "m" (len4)	\
 		 ,[__n] "m" (nshift)	\
 		 ,[__iptr0] "m" (iptr0)	/* Output base-pointer */\
@@ -8038,7 +8047,7 @@ uint64 mi64_div_by_scalar64_u4(uint64 x[], uint64 q, uint32 lenu, uint64 y[])
 	"subq	$1,%%rcx \n\t"\
 	"jnz loop4c 	\n\t"/* loop1 end; continue is via jump-back if rcx != 0 */\
 		"movq	%%rax,%[__cy3]	\n\t"\
-	:	/* outputs: none */\
+	: [__cy3] "+m" (cy3)	/* outputs: the template stores into these */\
 	: [__q] "m" (q)	/* All inputs from memory addresses here */\
 	 ,[__qinv] "m" (qinv)	\
 	 ,[__x] "m" (iptr0)	\
@@ -8046,7 +8055,6 @@ uint64 mi64_div_by_scalar64_u4(uint64 x[], uint64 q, uint32 lenu, uint64 y[])
 	 ,[__cy0] "m" (cy0)	\
 	 ,[__cy1] "m" (cy1)	\
 	 ,[__cy2] "m" (cy2)	\
-	 ,[__cy3] "m" (cy3)	\
 	 ,[__len] "m" (len)	\
 	: "cc","memory","rax","rbx","rcx","rdx","rsi","rdi","r8","r9","r10","r11","r12","r13","r14","r15"	/* Clobbered registers */\
 	);
@@ -8095,7 +8103,7 @@ uint64 mi64_div_by_scalar64_u4(uint64 x[], uint64 q, uint32 lenu, uint64 y[])
 	"subq	$1,%%rcx \n\t"\
 	"jnz loop4c 	\n\t"/* loop1 end; continue is via jump-back if rcx != 0 */\
 		"movq	%%rdx,%[__cy3]	\n\t"\
-	:	/* outputs: none */\
+	: [__cy3] "+m" (cy3)	/* outputs: the template stores into these */\
 	: [__q] "m" (q)	/* All inputs from memory addresses here */\
 	 ,[__qinv] "m" (qinv)	\
 	 ,[__iptr0] "m" (iptr0)	/* Input pointers (point to x,x+len2 if q odd, y,y+len2 if q even) */\
@@ -8104,7 +8112,6 @@ uint64 mi64_div_by_scalar64_u4(uint64 x[], uint64 q, uint32 lenu, uint64 y[])
 	 ,[__cy0] "m" (cy0)	\
 	 ,[__cy1] "m" (cy1)	\
 	 ,[__cy2] "m" (cy2)	\
-	 ,[__cy3] "m" (cy3)	\
 	 ,[__len4] "m" (len4)	\
 	: "cc","memory","rax","rbx","rcx","rdx","rsi","rdi","r8","r9","r10","r11","r12","r13","r14","r15"	/* Clobbered registers */\
 	);
@@ -8415,7 +8422,7 @@ uint32 mi64_twopmodq(const uint64 p[], uint32 len_p, const uint64 k, uint64 q[],
 {
 	ASSERT(p != 0x0, "Null p-array pointer!");
 	ASSERT(q != 0x0, "Null q-array pointer!");
-	uint32 pow2, FERMAT = mi64_isPow2(p,len,&pow2)<<1;	// *2 is b/c need to add 2 to the usual Mers-mod residue in the Fermat case
+	uint32 pow2, FERMAT = mi64_isPow2(p,len_p,&pow2)<<1;	// *2 is b/c need to add 2 to the usual Mers-mod residue in the Fermat case
   #if MI64_POW_DBG
 	uint32 dbg = FERMAT && pow2 == 256;//STREQ(&s0[convert_mi64_base10_char(s0, q, len, 0)], "531137992816767098689588206552468627329593117727031923199444138200403559860852242739162502265229285668889329486246501015346579337652707239409519978766587351943831270835393219031728127");
   #endif

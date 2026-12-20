@@ -25,7 +25,7 @@
 ################################################################################
 
 # Mlucas
-MLUCAS=./Mlucas
+MLUCAS=(./Mlucas)
 
 # Number of iterations (use 100, 1000, or 10000 to match pre-computed values)
 ITERS=100
@@ -80,5 +80,5 @@ for fft in "${!FFTS[@]}"; do
 	if [[ $f -le 17 || $f -ge 32 ]]; then
 		args+=(-shift 0)
 	fi
-	time "$MLUCAS" -f "$f" -fft "$fft" -iters "$ITERS" "${args[@]}" 2>&1 | tee -a config-fermat.log | grep -i 'error\|warn\|assert\|writing\|pmax_rec\|fft radices'
+	time "${MLUCAS[@]}" -f "$f" -fft "$fft" -iters "$ITERS" "${args[@]}" 2>&1 | tee -a config-fermat.log | grep -i 'error\|warn\|assert\|writing\|pmax_rec\|fft radices'
 done

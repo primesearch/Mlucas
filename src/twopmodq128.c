@@ -94,12 +94,18 @@ uint128 twopmmodq128(uint128 p, uint128 q)
 	}
 	// Extract leftmost 8 bits of (p - 128); if > 128, use leftmost 7 instead:
 	x.d0 = 128ull; x.d1 = 0ull; SUB128(p,x,pshift); j = leadz128(pshift);
-	LSHIFT128(pshift,j,x);	leadb = x.d1 >> 56;	// leadb = (pshift<<j) >> 57; no (pshift = ~pshift) step in positive-power algorithm!
-	if(leadb > 128) {
-		start_index = 128-7-j;
-		leadb >>= 1;
+	if(j > 120) {	// pshift < 128, i.e. fewer than 8 significant bits: the 8-bit extraction below would
+					// left-pad pshift with zeros (leadb != pshift) and underflow the unsigned start_index,
+					// leaving 0 loop passes and returning the seed. Use all of pshift as the lead chunk:
+		leadb = (uint32)pshift.d0;	start_index = 0;
 	} else {
-		start_index = 128-8-j;
+		LSHIFT128(pshift,j,x);	leadb = x.d1 >> 56;	// leadb = (pshift<<j) >> 57; no (pshift = ~pshift) step in positive-power algorithm!
+		if(leadb > 128) {
+			start_index = 128-7-j;
+			leadb >>= 1;
+		} else {
+			start_index = 128-8-j;
+		}
 	}
 #if FAC_DEBUG
 	if(dbg) {
@@ -142,7 +148,8 @@ uint128 twopmmodq128(uint128 p, uint128 q)
 	if(leadb == 128)
 		x = rsqr;
 	else {
-		x.d0 = 1ull; LSHIFT128(x,leadb,x);	// x <<= leadb;
+		// x is reused as scratch above, so must zero its high words before seeding with 2^leadb:
+		x.d0 = 1ull; x.d1 = 0ull;	LSHIFT128(x,leadb,x);	// x <<= leadb;
 		MONT_MUL128(x,rsqr, q,qinv, x);	// x*R (mod q) = MONT_MUL(x,R^2 (mod q),q,qinv)
  	}
 
@@ -211,8 +218,8 @@ uint128 twopmodq128(uint128 p, uint128 q)
 	 int32 j;	/* This needs to be signed because of the LR binary exponentiation. */
 	uint64 lo64;
 	uint128 qhalf, qinv, x, lo, hi;
-	static uint128 psave = {{0ull,0ull}}, pshift;
-	static uint32 start_index, zshift, first_entry = TRUE;
+	static THREAD_LOCAL uint128 psave = {{0ull,0ull}}, pshift;
+	static THREAD_LOCAL uint32 start_index, zshift, first_entry = TRUE;
 	uint32 FERMAT;
 	if(p.d1 != 0ull)
 		FERMAT = isPow2_64(p.d1) && (p.d0 == 0ull);
@@ -418,8 +425,8 @@ uint64 twopmodq128x2(uint64 *p_in, uint64 k)
 	 int32 j;	/* This needs to be signed because of the LR binary exponentiation. */
 	uint64 lo64;
 	uint128 p, q, qhalf, qinv, x, lo, hi;
-	static uint128 psave = {{0ull, 0ull}}, pshift;
-	static uint32 start_index, zshift, first_entry = TRUE;
+	static THREAD_LOCAL uint128 psave = {{0ull, 0ull}}, pshift;
+	static THREAD_LOCAL uint32 start_index, zshift, first_entry = TRUE;
 
 #if FAC_DEBUG
 if(dbg) printf("twopmodq128x2:\n");
@@ -629,8 +636,8 @@ uint64 twopmodq128x2B(uint64 *p_in, uint128 q)
 	 int32 j;	/* This needs to be signed because of the LR binary exponentiation. */
 	uint64 lo64;
 	uint128 p, qhalf, qinv, x, lo, hi;
-	static uint128 psave = {{0ull, 0ull}}, pshift;
-	static uint32 start_index, zshift, first_entry = TRUE;
+	static THREAD_LOCAL uint128 psave = {{0ull, 0ull}}, pshift;
+	static THREAD_LOCAL uint32 start_index, zshift, first_entry = TRUE;
 
 	p.d0 = p_in[0]; p.d1 = p_in[1];
 	uint32 FERMAT;
@@ -737,8 +744,8 @@ uint64 twopmodq128_q4(const uint64 *p_in, uint64 k0, uint64 k1, uint64 k2, uint6
 		, x0, x1, x2, x3
 		, lo0, lo1, lo2, lo3
 		, hi0, hi1, hi2, hi3;
-	static uint128 psave = {{0ull,0ull}}, pshift;
-	static uint32 start_index, zshift, first_entry = TRUE;
+	static THREAD_LOCAL uint128 psave = {{0ull,0ull}}, pshift;
+	static THREAD_LOCAL uint32 start_index, zshift, first_entry = TRUE;
 
 	p.d0 = p_in[0]; p.d1 = p_in[1];
 	uint32 FERMAT;
@@ -982,8 +989,8 @@ uint64 twopmodq128_q8(uint64 *p_in, uint64 k0, uint64 k1, uint64 k2, uint64 k3, 
 		, x0, x1, x2, x3, x4, x5, x6, x7
 		, lo0, lo1, lo2, lo3, lo4, lo5, lo6, lo7
 		, hi0, hi1, hi2, hi3, hi4, hi5, hi6, hi7;
-	static uint128 psave = {{0ull,0ull}}, pshift;
-	static uint32 start_index, zshift, first_entry = TRUE;
+	static THREAD_LOCAL uint128 psave = {{0ull,0ull}}, pshift;
+	static THREAD_LOCAL uint32 start_index, zshift, first_entry = TRUE;
 #if FAC_DEBUG
 if(dbg) printf("twopmodq128_q8:\n");
 #endif

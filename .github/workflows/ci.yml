@@ -42,6 +42,11 @@ jobs:
       fail-fast: false
     env:
       CC: ${{ matrix.cc }}
+      # Fail the build on a strict-aliasing violation gcc can see. The level has to be 2, as -Wall's default level 3
+      # reports none of them, and -Werror=strict-aliasing has to come first: after -Wstrict-aliasing=2 it resets the level
+      # to 3, and -Werror=strict-aliasing=2 does not make the warning an error. makemake.sh appends CPPFLAGS to the
+      # compile command and keeps its default flags.
+      CPPFLAGS: ${{ matrix.cc == 'gcc' && '-Werror=strict-aliasing -Wstrict-aliasing=2' || '' }}
     steps:
     - uses: actions/checkout@v7
     - name: Install
@@ -56,7 +61,7 @@ jobs:
         else
             $CC -dM -E -march=native - </dev/null
         fi
-    - name: Script
+    - name: Build
       run: |
         set -x -o pipefail
         lscpu
@@ -86,6 +91,10 @@ jobs:
         echo -e '## Warnings\n```' >> $GITHUB_STEP_SUMMARY
         grep 'warning:' build.log | sed 's/\x1B\[\([0-9]\+\(;[0-9]\+\)*\)\?[mK]//g' | awk '{ print $NF }' | sort | uniq -c | sort -nr >> $GITHUB_STEP_SUMMARY
         echo '```' >> $GITHUB_STEP_SUMMARY
+    - name: Script
+      run: |
+        set -x -o pipefail
+        cd obj
         # Ladder stops at 'm'. The 'l' self-test (FFT lengths 16M-60M) ran here on every push and
         # every pull request and was most of this job's self-test time; it now runs monthly against
         # main in selftest-large.yml, together with 'h', and on demand via its workflow_dispatch.
@@ -109,7 +118,39 @@ jobs:
             # M(127) only ever passed because a stray -DTRYQ=4 sent that build down the single-word
             # path instead. 521 is the smallest Mersenne-prime exponent every word variant handles,
             # and costs slightly less than 127 did (726k trial divides vs 1.66M).
-            (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(nproc --all)")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+        done
+        sed -i 's/^MAX=29/MAX=22/' ../config-fermat.sh
+        MODES=( NOSIMD )
+        if [[ $HOSTTYPE == aarch64 ]]; then
+            MODES+=( ASIMD )
+        else
+            MODES+=( SSE2 AVX AVX2 )
+            if grep -iq 'avx512' /proc/cpuinfo; then
+                MODES+=( AVX512 )
+            fi
+        fi
+        for mode in "${MODES[@]}"; do
+            cd "../obj_${mode}"
+            for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
+            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            if [[ $HOSTTYPE != aarch64 ]]; then
+                bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
+                for word in '' {{1..4},n}word; do
+                    cd "../obj_mfac${word:+_$word}_${mode}"
+                    args=()
+                    if [[ $word != nword ]]; then
+                        args+=(-nthread "$(nproc --all)")
+                    fi
+                    time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+                done
+            fi
         done
     - name: Jacobi residue check tests
       run: |
@@ -164,18 +205,38 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, ubuntu-26.04-arm]
-        cc: [gcc] # clang
+        container: ["debian:13"]
+        cc: [gcc, clang]
       fail-fast: false
     env:
       CC: ${{ matrix.cc }}
+      # Fail the build on a strict-aliasing violation gcc can see. The level has to be 2, as -Wall's default level 3
+      # reports none of them, and -Werror=strict-aliasing has to come first: after -Wstrict-aliasing=2 it resets the level
+      # to 3, and -Werror=strict-aliasing=2 does not make the warning an error. makemake.sh appends CPPFLAGS to the
+      # compile command and keeps its default flags.
+      CPPFLAGS: ${{ matrix.cc == 'gcc' && '-Werror=strict-aliasing -Wstrict-aliasing=2' || '' }}
     steps:
     - uses: actions/checkout@v7
+    - name: Enable ARM32 emulation
+      if: endsWith(matrix.os, '-arm')
+      run: |
+        if ! docker run --rm --platform linux/arm/v7 "${{ matrix.container }}" /bin/true; then
+            docker run --privileged --rm tonistiigi/binfmt --install arm
+            echo 'EMULATED=1' >>"$GITHUB_ENV"
+        fi
     - name: Before script
       run: |
-        sed -i 's/^MAX=29/MAX=28/' config-fermat.sh
+        if [[ -z $EMULATED ]]; then
+            sed -i 's/^MAX=29/MAX=28/' config-fermat.sh
+        else
+            sed -i 's/^MAX=29/MAX=25/' config-fermat.sh
+        fi
     - name: Script
       run: |
-        docker run --rm -i --platform "${{ endsWith(matrix.os, '-arm') && 'linux/arm/v7' || 'linux/386' }}" -v "$GITHUB_WORKSPACE:/workspace" -w /workspace -e CC=$CC debian:13 bash -s -e -o pipefail <<'EOF'
+        # seccomp=unconfined, as cd.yml already does: on the ubuntu-26.04 x86 image (Docker 29), the default seccomp
+        # profile stops a linux/386 container from opening any network socket, so apt-get cannot resolve or reach the
+        # Debian mirrors. linux/amd64 containers on the same host, and ubuntu-24.04 (Docker 28), are unaffected.
+        docker run --rm -i --security-opt seccomp=unconfined --platform "${{ endsWith(matrix.os, '-arm') && 'linux/arm/v7' || 'linux/386' }}" -v "$GITHUB_WORKSPACE:/workspace" -w /workspace -e CC -e CPPFLAGS -e EMULATED "${{ matrix.container }}" bash -s -e -o pipefail <<'EOF'
         apt-get update
         apt-get install -y build-essential libgmp-dev libhwloc-dev
         if [[ $CC == clang ]]; then
@@ -195,14 +256,39 @@ jobs:
             done
         done
         cd obj
-        for s in tt t s m; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))"; done
-        for s in tt t s; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))"; done
+        TESTS=( tt t s )
+        if [[ -z $EMULATED ]]; then
+            TESTS+=( m )
+        fi
+        for s in "${TESTS[@]}"; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        for s in "${TESTS[@]::${#TESTS[@]}-1}"; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
         for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(nproc --all)")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+        done
+        sed -i 's/^MAX=.*/MAX=22/' ../config-fermat.sh
+        for mode in NOSIMD; do
+            cd "../obj_${mode}"
+            for s in tt t; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
+            for word in '' {{1..4},n}word; do
+                cd "../obj_mfac${word:+_$word}_${mode}"
+                args=()
+                if [[ $word != nword ]]; then
+                    args+=(-nthread "$(nproc --all)")
+                fi
+                time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+            done
         done
         EOF
     - uses: actions/upload-artifact@v7
+      if: always()
       with:
         name: linux_${{ endsWith(matrix.os, '-arm') && 'arm' || 'x86' }}_${{ matrix.cc }}_mlucas
         path: |
@@ -224,6 +310,11 @@ jobs:
       fail-fast: false
     env:
       CC: ${{ matrix.cc }}
+      # Fail the build on a strict-aliasing violation gcc can see. The level has to be 2, as -Wall's default level 3
+      # reports none of them, and -Werror=strict-aliasing has to come first: after -Wstrict-aliasing=2 it resets the level
+      # to 3, and -Werror=strict-aliasing=2 does not make the warning an error. makemake.sh appends CPPFLAGS to the
+      # compile command and keeps its default flags.
+      CPPFLAGS: ${{ matrix.cc == 'gcc' && '-Werror=strict-aliasing -Wstrict-aliasing=2' || '' }}
     steps:
     - uses: actions/checkout@v7
     - name: Before script
@@ -231,9 +322,9 @@ jobs:
         sed -i 's/-DUSE_THREADS//; s/-lpthread//' makemake.sh
         sed -i 's/^MAX=29/MAX=28/' config-fermat.sh
         $CC --version
-    - name: Script
+    - name: Build
       run: |
-        set -x
+        set -x -o pipefail
         MODES=( '' NOSIMD )
         if [[ $HOSTTYPE == aarch64 ]]; then
             MODES+=( ASIMD )
@@ -255,24 +346,66 @@ jobs:
                 (cd obj_mfac${word:+_$word}${mode:+_$mode}; make clean)
             done
         done
-        cd obj
-        for s in tt t s m; do time ./Mlucas -s $s; done
-        for s in tt t s; do time ./Mlucas -prp -s $s; done
-        if [[ $HOSTTYPE == aarch64 ]]; then
-            cd ../obj_NOSIMD
-        fi
-        bash -e -o pipefail -- ../config-fermat.sh
-        # Mfactor self-test on one build only. The explicit-ISA builds above are for compile
-        # coverage: a runner may not be able to execute what they target.
-        # On ARM the native build is ASIMD, whose trial-factoring routines are stubs -
-        # twopmodq80.c's "No TF support on ARMv8!" lives under #ifdef USE_ARM_V8_SIMD - so run
-        # the NOSIMD build there instead, which takes the scalar TF path and self-tests normally.
-        # Same substitution config-fermat.sh already makes above, and the loop above has already
-        # built these, so it costs no extra build time.
-        if [[ $HOSTTYPE == aarch64 ]]; then mode=NOSIMD; else mode=; fi
-        for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
-        done
+    # The single-threaded build keeps only one core busy, but these tests are independent of each other,
+    # so they run as three concurrent steps.
+    # Each runs in its own directory under selftest/, so their cfg files and logs do not collide.
+    # On ARM the native build is ASIMD, whose trial-factoring routines are stubs - twopmodq80.c's
+    # "No TF support on ARMv8!" lives under #ifdef USE_ARM_V8_SIMD - so config-fermat.sh and the Mfactor
+    # self-tests run from the NOSIMD builds there, which the build step has already made. The Mfactor
+    # self-test runs on one build only: the explicit-ISA builds are for compile coverage, and a runner
+    # may not be able to execute what they target.
+    - parallel:
+      - name: Self-test m
+        run: |
+          set -x -o pipefail
+          mkdir -p selftest/m
+          cd selftest/m
+          ln -sf ../../obj/Mlucas .
+          time ./Mlucas -s m |& tee -a test.log
+      - name: LL and PRP self-tests tt/t/s, Mfactor
+        run: |
+          set -x -o pipefail
+          if [[ $HOSTTYPE == aarch64 ]]; then mode=NOSIMD; else mode=; fi
+          mkdir -p selftest/small
+          cd selftest/small
+          ln -sf ../../obj/Mlucas .
+          for s in tt t s; do time ./Mlucas -s $s |& tee -a test.log; done
+          for s in tt t s; do time ./Mlucas -prp -s $s |& tee -a test.log; done
+          cd ..
+          for word in '' {{1..4},n}word; do
+              cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+              time "./Mfactor${word:+_$word}" -m 521 -bmax 20
+          done
+          sed -i 's/^MAX=.*/MAX=22/' ../config-fermat.sh
+          MODES=( NOSIMD )
+          if [[ $HOSTTYPE == aarch64 ]]; then
+              MODES+=( ASIMD )
+          else
+              MODES+=( SSE2 AVX AVX2 )
+              if grep -iq 'avx512' /proc/cpuinfo; then
+                  MODES+=( AVX512 )
+              fi
+          fi
+          for mode in "${MODES[@]}"; do
+              cd "../obj_${mode}"
+              for s in tt t; do time ./Mlucas -s $s |& tee -a test.log; done
+              for s in tt t; do time ./Mlucas -prp -s $s |& tee -a test.log; done
+              if [[ $HOSTTYPE != aarch64 ]]; then
+                  bash -e -o pipefail -- ../config-fermat.sh
+                  for word in '' {{1..4},n}word; do
+                      cd "../obj_mfac${word:+_$word}_${mode}"
+                      time "./Mfactor${word:+_$word}" -m 521 -bmax 20
+                  done
+              fi
+          done
+      - name: Fermat self-tests F15-F28
+        run: |
+          set -x -o pipefail
+          if [[ $HOSTTYPE == aarch64 ]]; then mode=NOSIMD; else mode=; fi
+          mkdir -p selftest/fermat
+          cd selftest/fermat
+          ln -sf "../../obj${mode:+_$mode}/Mlucas" .
+          bash -e -o pipefail -- ../../config-fermat.sh
     - name: Test
       run: |
         set -x -o pipefail
@@ -305,6 +438,10 @@ jobs:
           obj*/mlucas.cfg
           obj*/config-fermat.log
           obj*/fermat.cfg
+          selftest/*/test.log
+          selftest/*/mlucas.cfg
+          selftest/*/config-fermat.log
+          selftest/*/fermat.cfg
         if-no-files-found: warn
 
   Linux-old:
@@ -333,7 +470,7 @@ jobs:
         sed -i 's/^MAX=29/MAX=25/' config-fermat.sh
     - name: Script
       run: |
-        docker run --rm -i -v "$GITHUB_WORKSPACE:/workspace" -w /workspace -e CC=$CC "${{ matrix.container }}" ${{ startsWith(matrix.container, 'alpine:') && 'sh -c "apk add bash; exec bash -s"' || 'bash -s' }} <<'EOF'
+        docker run --rm -i -v "$GITHUB_WORKSPACE:/workspace" -w /workspace -e CC "${{ matrix.container }}" ${{ startsWith(matrix.container, 'alpine:') && 'sh -c "apk add bash; exec bash -s"' || 'bash -s' }} <<'EOF'
         set -ex -o pipefail
         if [[ "${{ matrix.container }}" == ubuntu:* ]]; then
             apt-get update
@@ -390,15 +527,47 @@ jobs:
             done
         done
         cd obj
-        for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))"; done
-        for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))"; done
+        for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
+        for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
         if [[ $HOSTTYPE == aarch64 ]]; then
             cd ../obj_NOSIMD
         fi
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
         if [[ $HOSTTYPE == aarch64 ]]; then mode=NOSIMD; else mode=; fi
         for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(nproc --all)")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+        done
+        sed -i 's/^MAX=.*/MAX=22/' ../config-fermat.sh
+        MODES=( NOSIMD )
+        if [[ $HOSTTYPE == aarch64 ]]; then
+            MODES+=( ASIMD )
+        else
+            MODES+=( SSE2 AVX AVX2 )
+            if grep -iq 'avx512' /proc/cpuinfo && [[ -d ../obj_AVX512 ]]; then
+                MODES+=( AVX512 )
+            fi
+        fi
+        for mode in "${MODES[@]}"; do
+            cd "../obj_${mode}"
+            for s in tt t; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            if [[ $HOSTTYPE != aarch64 ]]; then
+                bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
+                for word in '' {{1..4},n}word; do
+                    cd "../obj_mfac${word:+_$word}_${mode}"
+                    args=()
+                    if [[ $word != nword ]]; then
+                        args+=(-nthread "$(nproc --all)")
+                    fi
+                    time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+                done
+            fi
         done
         EOF
     - uses: actions/upload-artifact@v7
@@ -421,8 +590,10 @@ jobs:
     - uses: actions/checkout@v7
     - name: Download
       run: |
-          # https://web.archive.org/web/20210307201727/https://software.intel.com/content/www/us/en/develop/articles/intel-manycore-platform-software-stack-mpss.html
-          wget -nv 'https://web.archive.org/web/20200818141734id_/http://registrationcenter-download.intel.com/akdlm/irc_nas/15904/mpss-3.8.6-linux.tar'
+          # Intel no longer distributes MPSS, so it is hosted unmodified as a release asset here; the
+          # ci-intel-mpss-3.8.6 release has the licence and the Internet Archive copy it matches.
+          wget -nv 'https://github.com/primesearch/Mlucas/releases/download/ci-intel-mpss-3.8.6/mpss-3.8.6-linux.tar'
+          echo '3ce960db4c225f6e27ed6aa51c9dcb158fd93fe682d435ebd245849110b77a1b  mpss-3.8.6-linux.tar' | sha256sum -c -
           tar -xvf mpss-3.8.6-linux.tar
     - name: Script
       run: |
@@ -434,7 +605,8 @@ jobs:
         source /opt/mpss/3.8.6/environment-setup-k1om-mpss-linux
 
         export CC=k1om-mpss-linux-gcc
-        # unset CFLAGS CPPFLAGS
+        # The SDK environment exports its own CFLAGS, which makemake.sh would otherwise use instead of its defaults:
+        unset CFLAGS
         $CC --version
         k1om-mpss-linux-ld --version
         $CC -dM -E - </dev/null
@@ -451,6 +623,76 @@ jobs:
       if: always()
       with:
         name: linux_k1om_mlucas
+        path: |
+          obj*/build.log
+        if-no-files-found: warn
+
+  Linux-KNL:
+    name: Mlucas KNL
+
+    # Pinned: GCC 13 is the last GCC that can target Knights Landing (GCC 14 generates AVX512VL even
+    # with -march=knl, and GCC 15 dropped the flag), and 24.04 ships it alongside Clang 18.
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        cc: [gcc, clang]
+      fail-fast: false
+    env:
+      CC: ${{ matrix.cc }}
+      # SDE 9.38 and later dropped -knl, and Intel no longer serves older builds, so 9.24.0 is hosted
+      # unmodified as a release asset here; the ci-intel-sde-9.24.0 release has the licence.
+      SDE_DIR: sde-external-9.24.0-2023-07-13-lin
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install Intel SDE
+      run: |
+        wget -nv -O sde.tar.xz 'https://github.com/primesearch/Mlucas/releases/download/ci-intel-sde-9.24.0/sde-external-9.24.0-2023-07-13-lin.tar.xz'
+        # Verify before unpacking: the pin is what makes a hosted binary trustworthy.
+        echo '87a36b821d0fb8cbcbfeffa359753445f951b225b5f4747689ae16417c4f04ac  sde.tar.xz' | sha256sum -c -
+        mkdir -p "$SDE_DIR"
+        tar -xf sde.tar.xz -C "$SDE_DIR" --strip-components=1
+        rm -f sde.tar.xz
+    - name: Before script
+      run: |
+        sed -i 's|^MLUCAS=.*|MLUCAS=("../'"$SDE_DIR"'/sde64" -knl -- ./Mlucas)|' config-fermat.sh
+        sed -i 's/^MAX=29/MAX=22/' config-fermat.sh
+        $CC --version
+        "./$SDE_DIR/sde64" --version
+    - name: Build
+      run: |
+        set -x -o pipefail
+        bash -e -o pipefail -- makemake.sh avx512_knl
+        (cd obj_avx512_knl; make clean)
+        for word in '' {{1..4},n}word; do
+            echo -e "\nMfactor $word\n"
+            bash -e -o pipefail -- makemake.sh mfac $word avx512_knl
+            (cd obj_mfac${word:+_$word}_avx512_knl; make clean)
+        done
+    - name: Self-test under emulated Knights Landing
+      run: |
+        set -x -o pipefail
+        # -knl makes SDE abort on any instruction outside the KNL ISA, which is what this job checks.
+        # Threads help even under the emulator: '-s t' takes 810 s on one core and 351 s on four.
+        cd obj_avx512_knl
+        for s in tt t; do
+          "../$SDE_DIR/sde64" -knl -- ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
+        done
+        for s in tt t; do
+          "../$SDE_DIR/sde64" -knl -- ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
+        done
+        bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
+        for word in '' {{1..4},n}word; do
+            cd "../obj_mfac${word:+_$word}_avx512_knl"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(nproc --all)")
+            fi
+            "../$SDE_DIR/sde64" -knl -- "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+        done
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: linux_knl_${{ matrix.cc }}_mlucas
         path: |
           obj*/build.log
           obj*/test.log
@@ -470,6 +712,7 @@ jobs:
       fail-fast: false
     env:
       CC: ${{ matrix.cc }}
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
     steps:
     - uses: actions/checkout@v7
     - name: Install
@@ -478,15 +721,15 @@ jobs:
         sudo apt-get install -y libhwloc-dev
     - name: Before script
       run: |
-        sed -i 's/^CFLAGS = .*/CFLAGS = -std=gnu99 -Wall -Wextra -g -Og -fsanitize=address,undefined/' makemake.sh
-        sed -i 's/^MAX=29/MAX=28/' config-fermat.sh
+        echo 'CFLAGS=-Wall -Wextra -g -Og -fsanitize=address,undefined' >>"$GITHUB_ENV"
+        sed -i 's/^MAX=29/MAX=26/' config-fermat.sh
         $CC --version
     - name: Script
       run: |
         set -x -o pipefail
         # Build the runner's native SIMD mode under the sanitizers: AVX2 or AVX-512 on x86,
-        # depending on the runner, and ASIMD on ARM. This is the only job that builds the
-        # hand-tuned SIMD asm under a sanitizer. Issue #12, a SEGV in radix48_dit_pass1 during
+        # depending on the runner, and ASIMD on ARM. This and the Windows ASan job are the only ones
+        # that build the hand-tuned SIMD asm under a sanitizer. Issue #12, a SEGV in radix48_dit_pass1 during
         # 'Mlucas -s m', was reported by ASan on an ARM runner. (The macOS ASan job stays on
         # NOSIMD, see PR #71: there the SIMD asm fails to assemble under -Og, "invalid CFI
         # advance_loc expression".)
@@ -498,20 +741,28 @@ jobs:
             bash -e -o pipefail -- makemake.sh use_hwloc nosimd
             (cd obj_nosimd; make clean)
         fi
+        # Mfactor builds the native SIMD mode too, except on ARM, where it builds NOSIMD for the same reason.
+        if [[ $HOSTTYPE == aarch64 ]]; then mode=nosimd; else mode=; fi
         for word in '' {{1..4},n}word; do
             echo -e "\nMfactor $word\n"
-            bash -e -o pipefail -- makemake.sh mfac $word nosimd
-            (cd obj_mfac${word:+_$word}_nosimd; make clean)
+            bash -e -o pipefail -- makemake.sh mfac $word $mode
+            (cd obj_mfac${word:+_$word}${mode:+_$mode}; make clean)
         done
         cd obj
-        for s in tt t s m; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
-        for s in tt t s; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
+        for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
         if [[ $HOSTTYPE == aarch64 ]]; then
             cd ../obj_nosimd
         fi
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
         for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}_nosimd" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(nproc --all)")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
     - uses: actions/upload-artifact@v7
       if: always()
@@ -532,8 +783,6 @@ jobs:
     strategy:
       matrix:
         cc: [gcc, clang]
-        exclude:
-          - cc: gcc # Too slow
       fail-fast: false
     env:
       CC: ${{ matrix.cc }}
@@ -545,15 +794,31 @@ jobs:
         sudo apt-get install -y libhwloc-dev
     - name: Before script
       run: |
-        sed -i 's/^CFLAGS = .*/CFLAGS = -std=gnu99 -Wall -Wextra -g -Og -fsanitize=thread/' makemake.sh
+        echo 'CFLAGS=-Wall -Wextra -g -Og -fsanitize=thread' >>"$GITHUB_ENV"
+        sed -i 's/^MAX=29/MAX=18/' config-fermat.sh
         $CC --version
     - name: Script
       run: |
         set -x -o pipefail
-        bash -e -o pipefail -- makemake.sh use_hwloc nosimd
-        cd obj_nosimd
-        make clean
+        bash -e -o pipefail -- makemake.sh use_hwloc
+        (cd obj; make clean)
+        for word in '' {{1..4},n}word; do
+            echo -e "\nMfactor $word\n"
+            bash -e -o pipefail -- makemake.sh mfac $word
+            (cd obj_mfac${word:+_$word}; make clean)
+        done
+        cd obj
         time ./Mlucas -s tt -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
+        time ./Mlucas -prp -s tt -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
+        bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
+        for word in '' {{1..4},n}word; do
+            cd "../obj_mfac${word:+_$word}"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(nproc --all)")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+        done
     - uses: actions/upload-artifact@v7
       if: always()
       with:
@@ -575,7 +840,7 @@ jobs:
     - name: GCC analyzer
       run: |
         set -x -o pipefail
-        gcc -c -fdiagnostics-color -std=gnu99 -g -O3 -DUSE_THREADS -fanalyzer src/*.c |& tee analyzer.log
+        gcc -c -fdiagnostics-color -std=gnu99 -g -O3 -D_GNU_SOURCE -DUSE_THREADS -fanalyzer src/*.c |& tee analyzer.log
         rm -- *.o
         echo -e '## GCC analyzer\n```' >> $GITHUB_STEP_SUMMARY
         grep 'warning:' analyzer.log | sed 's/\x1B\[\([0-9]\+\(;[0-9]\+\)*\)\?[mK]//g' | awk '{ print $NF }' | sort | uniq -c | sort -nr >> $GITHUB_STEP_SUMMARY
@@ -594,7 +859,7 @@ jobs:
     - name: Clang-Tidy
       run: |
         set -x -o pipefail
-        clang-tidy --use-color -checks='bugprone-*,-bugprone-reserved-identifier,cert-*,clang-analyzer-*,concurrency-*,misc-*,-misc-no-recursion,-misc-confusable-identifiers,performance-*,portability-*,readability-const-return-type,readability-container-*,readability-duplicate-include,readability-else-after-return,readability-make-member-function-cons,readability-non-const-parameter,readability-redundant-*,readability-simplify-*,readability-string-compare,readability-use-*' -header-filter='.*' src/*.c -- -std=gnu99 -Wall -Wextra -O3 -DUSE_THREADS -DINCLUDE_HWLOC=1 |& tee clang-tidy.log
+        clang-tidy --use-color -checks='bugprone-*,-bugprone-reserved-identifier,cert-*,clang-analyzer-*,concurrency-*,misc-*,-misc-no-recursion,-misc-confusable-identifiers,performance-*,portability-*,readability-const-return-type,readability-container-*,readability-duplicate-include,readability-else-after-return,readability-make-member-function-cons,readability-non-const-parameter,readability-redundant-*,readability-simplify-*,readability-string-compare,readability-use-*' -header-filter='.*' src/*.c -- -std=gnu99 -Wall -Wextra -O3 -D_GNU_SOURCE -DUSE_THREADS -DINCLUDE_HWLOC=1 |& tee clang-tidy.log
         echo -e '## Clang-Tidy\n```' >> $GITHUB_STEP_SUMMARY
         grep 'warning:' clang-tidy.log | sed 's/\x1B\[\([0-9]\+\(;[0-9]\+\)*\)\?[mK]//g' | awk '{ print $NF }' | sort | uniq -c | sort -nr >> $GITHUB_STEP_SUMMARY
         echo '```' >> $GITHUB_STEP_SUMMARY
@@ -612,8 +877,8 @@ jobs:
     - name: Cppcheck
       run: |
         mkdir build
-        cppcheck --std=c99 --enable=all -DUSE_THREADS -DINCLUDE_HWLOC=1 --force --cppcheck-build-dir=build -j "$(nproc --all)" --clang .
-        cppcheck --std=c99 --enable=all -DUSE_THREADS -DINCLUDE_HWLOC=1 --force --cppcheck-build-dir=build --clang . &> cppcheck.log
+        cppcheck --std=c99 --enable=all -D_GNU_SOURCE -DUSE_THREADS -DINCLUDE_HWLOC=1 --force --cppcheck-build-dir=build -j "$(nproc --all)" --clang .
+        cppcheck --std=c99 --enable=all -D_GNU_SOURCE -DUSE_THREADS -DINCLUDE_HWLOC=1 --force --cppcheck-build-dir=build --clang . &> cppcheck.log
         echo -e '## Cppcheck\n```' >> $GITHUB_STEP_SUMMARY
         grep '\(error\|warning\|style\|performance\|portability\|information\):' cppcheck.log | awk '{ print $2, $NF }' | sort | uniq -c | sort -nr >> $GITHUB_STEP_SUMMARY
         echo '```' >> $GITHUB_STEP_SUMMARY
@@ -633,7 +898,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [macos-14, macos-15-intel, macos-15, macos-26-intel, macos-26]
+        os: [macos-15-intel, macos-15, macos-26-intel, macos-26, xcode-27]
       fail-fast: false
     steps:
     - uses: actions/checkout@v7
@@ -648,7 +913,7 @@ jobs:
         else
             clang -dM -E -march=native - </dev/null
         fi
-    - name: Script
+    - name: Build
       run: |
         set -x -o pipefail
         sysctl -a
@@ -672,6 +937,10 @@ jobs:
         echo -e '## Warnings\n```' >> $GITHUB_STEP_SUMMARY
         grep 'warning:' build.log | sed 's/\x1B\[\([0-9]\+\(;[0-9]\+\)*\)\?[mK]//g' | grep -v '^ld:' | awk '{ print $NF }' | sort | uniq -c | sort -nr >> $GITHUB_STEP_SUMMARY
         echo '```' >> $GITHUB_STEP_SUMMARY
+    - name: Script
+      run: |
+        set -x -o pipefail
+        cd obj
         # Ladder stops at 'm'; 'l' runs monthly against main in selftest-large.yml. See the note in
         # the Linux job above.
         for s in tt t s m; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
@@ -689,7 +958,39 @@ jobs:
         # built these, so it costs no extra build time.
         if [[ $HOSTTYPE == arm64 ]]; then mode=NOSIMD; else mode=; fi
         for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(sysctl -n hw.ncpu)")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+        done
+        sed -i '' 's/^MAX=29/MAX=22/' ../config-fermat.sh
+        MODES=( NOSIMD )
+        if [[ $HOSTTYPE == arm64 ]]; then
+            MODES+=( ASIMD )
+        else
+            MODES+=( SSE2 AVX AVX2 )
+            if (( $(sysctl -n hw.optional.avx512f) )); then
+                MODES+=( AVX512 )
+            fi
+        fi
+        for mode in "${MODES[@]}"; do
+            cd "../obj_${mode}"
+            for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log
+            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+            if [[ $HOSTTYPE != arm64 ]]; then
+                bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
+                for word in '' {{1..4},n}word; do
+                    cd "../obj_mfac${word:+_$word}_${mode}"
+                    args=()
+                    if [[ $word != nword ]]; then
+                        args+=(-nthread "$(sysctl -n hw.ncpu)")
+                    fi
+                    time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+                done
+            fi
         done
     - uses: actions/upload-artifact@v7
       if: always()
@@ -718,9 +1019,9 @@ jobs:
         sed -i '' 's/-DUSE_THREADS//' makemake.sh
         sed -i '' 's/^MAX=29/MAX=28/' config-fermat.sh
         clang --version
-    - name: Script
+    - name: Build
       run: |
-        set -x
+        set -x -o pipefail
         MODES=( '' NOSIMD )
         if [[ $HOSTTYPE == arm64 ]]; then
             MODES+=( ASIMD )
@@ -737,24 +1038,66 @@ jobs:
                 (cd obj_mfac${word:+_$word}${mode:+_$mode}; make clean)
             done
         done
-        cd obj
-        for s in tt t s m; do time ./Mlucas -s $s; done
-        for s in tt t s; do time ./Mlucas -prp -s $s; done
-        if [[ $HOSTTYPE == arm64 ]]; then
-            cd ../obj_NOSIMD
-        fi
-        bash -e -o pipefail -- ../config-fermat.sh
-        # Mfactor self-test on one build only. The explicit-ISA builds above are for compile
-        # coverage: a runner may not be able to execute what they target.
-        # On ARM the native build is ASIMD, whose trial-factoring routines are stubs -
-        # twopmodq80.c's "No TF support on ARMv8!" lives under #ifdef USE_ARM_V8_SIMD - so run
-        # the NOSIMD build there instead, which takes the scalar TF path and self-tests normally.
-        # Same substitution config-fermat.sh already makes above, and the loop above has already
-        # built these, so it costs no extra build time.
-        if [[ $HOSTTYPE == arm64 ]]; then mode=NOSIMD; else mode=; fi
-        for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
-        done
+    # The single-threaded build keeps only one core busy, but these tests are independent of each other,
+    # so they run as three concurrent steps.
+    # Each runs in its own directory under selftest/, so their cfg files and logs do not collide.
+    # On ARM the native build is ASIMD, whose trial-factoring routines are stubs - twopmodq80.c's
+    # "No TF support on ARMv8!" lives under #ifdef USE_ARM_V8_SIMD - so config-fermat.sh and the Mfactor
+    # self-tests run from the NOSIMD builds there, which the build step has already made. The Mfactor
+    # self-test runs on one build only: the explicit-ISA builds are for compile coverage, and a runner
+    # may not be able to execute what they target.
+    - parallel:
+      - name: Self-test m
+        run: |
+          set -x -o pipefail
+          mkdir -p selftest/m
+          cd selftest/m
+          ln -sf ../../obj/Mlucas .
+          time ./Mlucas -s m 2>&1 | tee -a test.log
+      - name: LL and PRP self-tests tt/t/s, Mfactor
+        run: |
+          set -x -o pipefail
+          if [[ $HOSTTYPE == arm64 ]]; then mode=NOSIMD; else mode=; fi
+          mkdir -p selftest/small
+          cd selftest/small
+          ln -sf ../../obj/Mlucas .
+          for s in tt t s; do time ./Mlucas -s $s 2>&1 | tee -a test.log; done
+          for s in tt t s; do time ./Mlucas -prp -s $s 2>&1 | tee -a test.log; done
+          cd ..
+          for word in '' {{1..4},n}word; do
+              cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+              time "./Mfactor${word:+_$word}" -m 521 -bmax 20
+          done
+          sed -i '' 's/^MAX=.*/MAX=22/' ../config-fermat.sh
+          MODES=( NOSIMD )
+          if [[ $HOSTTYPE == arm64 ]]; then
+              MODES+=( ASIMD )
+          else
+              MODES+=( SSE2 AVX AVX2 )
+              if (( $(sysctl -n hw.optional.avx512f) )); then
+                  MODES+=( AVX512 )
+              fi
+          fi
+          for mode in "${MODES[@]}"; do
+              cd "../obj_${mode}"
+              for s in tt t; do time ./Mlucas -s $s 2>&1 | tee -a test.log; done
+              for s in tt t; do time ./Mlucas -prp -s $s 2>&1 | tee -a test.log; done
+              if [[ $HOSTTYPE != arm64 ]]; then
+                  bash -e -o pipefail -- ../config-fermat.sh
+                  for word in '' {{1..4},n}word; do
+                      cd "../obj_mfac${word:+_$word}_${mode}"
+                      time "./Mfactor${word:+_$word}" -m 521 -bmax 20
+                  done
+              fi
+          done
+      - name: Fermat self-tests F15-F28
+        run: |
+          set -x -o pipefail
+          if [[ $HOSTTYPE == arm64 ]]; then mode=NOSIMD; else mode=; fi
+          mkdir -p selftest/fermat
+          cd selftest/fermat
+          ln -sf "../../obj${mode:+_$mode}/Mlucas" .
+          bash -e -o pipefail -- ../../config-fermat.sh
     - uses: actions/upload-artifact@v7
       if: always()
       with:
@@ -765,12 +1108,18 @@ jobs:
           obj*/mlucas.cfg
           obj*/config-fermat.log
           obj*/fermat.cfg
+          selftest/*/test.log
+          selftest/*/mlucas.cfg
+          selftest/*/config-fermat.log
+          selftest/*/fermat.cfg
         if-no-files-found: warn
 
   ASan-macOS:
     name: AddressSanitizer macOS
 
     runs-on: macos-latest
+    env:
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
     steps:
     - uses: actions/checkout@v7
     - name: Install
@@ -778,8 +1127,8 @@ jobs:
         brew install hwloc
     - name: Before script
       run: |
-        sed -i '' 's/^CFLAGS = .*/CFLAGS = -std=gnu99 -Wall -Wextra -g -Og -fsanitize=address,undefined/' makemake.sh
-        sed -i '' 's/^MAX=29/MAX=28/' config-fermat.sh
+        echo 'CFLAGS=-Wall -Wextra -g -Og -fsanitize=address,undefined' >>"$GITHUB_ENV"
+        sed -i '' 's/^MAX=29/MAX=26/' config-fermat.sh
         clang --version
     - name: Script
       run: |
@@ -795,11 +1144,19 @@ jobs:
             (cd obj_mfac${word:+_$word}_nosimd; make clean)
         done
         cd obj_nosimd
-        for s in tt t s m; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
-        for s in tt t s; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+        # Ladder stops at 's', as in the TSan jobs: in this NOSIMD build '-s m' took about 45 of the job's
+        # 95 minutes, and the Linux and Windows ASan jobs run it in their SIMD builds.
+        for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log
+        for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
         for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}_nosimd" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}_nosimd"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(sysctl -n hw.ncpu)")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
     - uses: actions/upload-artifact@v7
       if: always()
@@ -824,18 +1181,34 @@ jobs:
         brew install hwloc
     - name: Before script
       run: |
-        sed -i '' 's/^CFLAGS = .*/CFLAGS = -std=gnu99 -Wall -Wextra -g -Og -fsanitize=thread/' makemake.sh
+        echo 'CFLAGS=-Wall -Wextra -g -Og -fsanitize=thread' >>"$GITHUB_ENV"
+        sed -i '' 's/^MAX=29/MAX=18/' config-fermat.sh
         clang --version
     - name: Script
       run: |
         set -x -o pipefail
         bash -e -o pipefail -- makemake.sh use_hwloc nosimd
+        (cd obj_nosimd; make clean)
+        for word in '' {{1..4},n}word; do
+            echo -e "\nMfactor $word\n"
+            bash -e -o pipefail -- makemake.sh mfac $word nosimd
+            (cd obj_mfac${word:+_$word}_nosimd; make clean)
+        done
         cd obj_nosimd
-        make clean
         # Use the 'tt' (tiny) self-test rather than 'm': TSan's instrumentation is slow enough that the
         # medium tier timed out (this job was previously if:false-gated "Too slow"), whereas tt still
         # exercises the multithreaded carry/threadpool paths for data-race detection in a few seconds.
         time ./Mlucas -s tt -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log
+        time ./Mlucas -prp -s tt -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log
+        bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
+        for word in '' {{1..4},n}word; do
+            cd "../obj_mfac${word:+_$word}_nosimd"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$(sysctl -n hw.ncpu)")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+        done
     - uses: actions/upload-artifact@v7
       if: always()
       with:
@@ -888,7 +1261,7 @@ jobs:
         else
             $CC -dM -E -march=native - </dev/null
         fi
-    - name: Script
+    - name: Build
       shell: freebsd {0}
       run: |
         set -ex ${{ matrix.release != '10' && '-o pipefail' || '' }}
@@ -914,9 +1287,13 @@ jobs:
                 (cd obj_mfac${word:+_$word}${mode:+_$mode}; make clean)
             done
         done
+    - name: Script
+      shell: freebsd {0}
+      run: |
+        set -ex ${{ matrix.release != '10' && '-o pipefail' || '' }}
         cd obj
-        for s in tt t s m; do time ./Mlucas -s "$s" -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" | tee -a test.log; done
-        for s in tt t s; do time ./Mlucas -prp -s "$s" -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" | tee -a test.log; done
+        for s in tt t s m; do time ./Mlucas -s "$s" -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+        for s in tt t s; do time ./Mlucas -prp -s "$s" -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
         if [ "${{ matrix.arch }}" = aarch64 ]; then
             cd ../obj_NOSIMD
         fi
@@ -925,7 +1302,45 @@ jobs:
         # coverage: this VM may not be able to execute what they target
         if [ "${{ matrix.arch }}" = aarch64 ]; then mode=NOSIMD; else mode=; fi
         for word in '' 1word 2word 3word 4word nword; do
-            (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+            args=
+            if [ "$word" != nword ]; then
+                args="-nthread $(sysctl -n hw.ncpu)"
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 $args
+        done
+        sed -i '' 's/^MAX=.*/MAX=22/' ../config-fermat.sh
+        MODES=NOSIMD
+        if [ "${{ matrix.arch }}" = aarch64 ]; then
+            MODES="$MODES ASIMD"
+        else
+            MODES="$MODES SSE2"
+            if $CC -dM -E -march=native - </dev/null | grep -q '__AVX__'; then
+                MODES="$MODES AVX"
+            fi
+            if $CC -dM -E -march=native - </dev/null | grep -q '__AVX2__'; then
+                MODES="$MODES AVX2"
+            fi
+            if $CC -dM -E -march=native - </dev/null | grep -q '__AVX512F__' && [ -d ../obj_AVX512 ]; then
+                MODES="$MODES AVX512"
+            fi
+        fi
+        for mode in $MODES; do
+            cd "../obj_${mode}"
+            for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log
+            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+            if [ "${{ matrix.arch }}" != aarch64 ]; then
+                bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
+                for word in '' 1word 2word 3word 4word nword; do
+                    cd "../obj_mfac${word:+_$word}_${mode}"
+                    args=
+                    if [ "$word" != nword ]; then
+                        args="-nthread $(sysctl -n hw.ncpu)"
+                    fi
+                    time "./Mfactor${word:+_$word}" -m 521 -bmax 20 $args
+                done
+            fi
         done
     - uses: actions/upload-artifact@v7
       if: always()
@@ -980,7 +1395,7 @@ jobs:
         else
             $CC -dM -E -march=native - </dev/null
         fi
-    - name: Script
+    - name: Build
       shell: bash
       run: |
         set -x
@@ -1000,6 +1415,10 @@ jobs:
                 (cd obj_mfac${word:+_$word}${mode:+_$mode}; make clean)
             done
         done
+    - name: Script
+      shell: bash
+      run: |
+        set -x
         cd obj
         # Ladder stops at 'm'; 'l' runs monthly against main in selftest-large.yml. See the note in
         # the Linux job above.
@@ -1016,7 +1435,39 @@ jobs:
         # built these, so it costs no extra build time.
         if [[ "${{ matrix.os }}" == *-arm ]]; then mode=NOSIMD; else mode=; fi
         for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}${mode:+_$mode}" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$NUMBER_OF_PROCESSORS")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+        done
+        sed -i 's/^MAX=29/MAX=22/' ../config-fermat.sh
+        MODES=( NOSIMD )
+        if [[ "${{ matrix.os }}" == *-arm ]]; then
+            MODES+=( ASIMD )
+        else
+            MODES+=( SSE2 AVX AVX2 )
+            if $CC -dM -E -march=native - </dev/null | grep -q '__AVX512F__'; then
+                MODES+=( AVX512 )
+            fi
+        fi
+        for mode in "${MODES[@]}"; do
+            cd "../obj_${mode}"
+            for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
+            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log
+            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
+            if [[ "${{ matrix.os }}" != *-arm ]]; then
+                bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))"
+                for word in '' {{1..4},n}word; do
+                    cd "../obj_mfac${word:+_$word}_${mode}"
+                    args=()
+                    if [[ $word != nword ]]; then
+                        args+=(-nthread "$NUMBER_OF_PROCESSORS")
+                    fi
+                    time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+                done
+            fi
         done
     - uses: actions/upload-artifact@v7
       if: always()
@@ -1036,6 +1487,7 @@ jobs:
     runs-on: windows-latest
     env:
       CC: clang
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
       PACKAGE_PREFIX: mingw-w64-clang-x86_64-
     steps:
     - uses: actions/checkout@v7
@@ -1052,26 +1504,34 @@ jobs:
     - name: Before script
       shell: bash
       run: |
-        sed -i 's/^CFLAGS = .*/CFLAGS = -std=gnu99 -Wall -Wextra -g -Og -fsanitize=address,undefined/' makemake.sh
-        sed -i 's/^MAX=29/MAX=28/' config-fermat.sh
+        echo 'CFLAGS=-Wall -Wextra -g -Og -fsanitize=address,undefined' >>"$GITHUB_ENV"
+        sed -i 's/^MAX=29/MAX=26/' config-fermat.sh
         $CC --version
     - name: Script
       shell: bash
       run: |
         set -x
-        bash -e -o pipefail -- makemake.sh use_hwloc nosimd
-        (cd obj_nosimd; make clean)
+        # Build the runner's native SIMD mode (AVX2 or AVX-512) under the sanitizers, for both Mlucas and
+        # Mfactor, as the Linux ASan job does: in the NOSIMD build '-s m' took about 70 of the job's 150 minutes.
+        bash -e -o pipefail -- makemake.sh use_hwloc
+        (cd obj; make clean)
         for word in '' {{1..4},n}word; do
             echo -e "\nMfactor $word\n"
-            bash -e -o pipefail -- makemake.sh mfac $word nosimd
-            (cd obj_mfac${word:+_$word}_nosimd; make clean)
+            bash -e -o pipefail -- makemake.sh mfac $word
+            (cd obj_mfac${word:+_$word}; make clean)
         done
-        cd obj_nosimd
-        for s in tt t s m; do time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
-        for s in tt t s; do time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
+        cd obj
+        for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
+        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log
+        for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))"
         for word in '' {{1..4},n}word; do
-            (cd "../obj_mfac${word:+_$word}_nosimd" && time "./Mfactor${word:+_$word}" -m 521 -bmax 20)
+            cd "../obj_mfac${word:+_$word}"
+            args=()
+            if [[ $word != nword ]]; then
+                args+=(-nthread "$NUMBER_OF_PROCESSORS")
+            fi
+            time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
     - uses: actions/upload-artifact@v7
       if: always()
