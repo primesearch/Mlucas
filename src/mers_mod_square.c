@@ -2151,7 +2151,7 @@ undo_initial_ffft_pass:
 		{
 			fprintf(stderr,"%s: max_fp > 0.01! Value = %20.10f\n",func,max_fp);
 			fprintf(stderr,"Check your build for inadvertent mixing of SIMD build modes!\n");
-			sprintf(cbuf,"%s: max_fp < 0.01 encountered during DWT-unweighting step!\n",func);	WARN(HERE, cbuf, "", 1); return(ERR_ASSERT);
+			sprintf(cbuf,"%s: max_fp < 0.01 encountered during DWT-unweighting step!\n",func);	WARN(HERE, cbuf, "", 1); return(ERR_DWT_UNWEIGHT);
 		}
 	}	// if(high bit of mode_flag unset)
 

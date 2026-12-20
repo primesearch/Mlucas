@@ -143,7 +143,8 @@ const char *err_code[ERR_MAX] = {
 	"ERR_UNKNOWN_FATAL",
 	"ERR_SKIP_RADIX_SET",
 	"ERR_INTERRUPT",
-	"ERR_GERBICZ_CHECK"
+	"ERR_GERBICZ_CHECK",
+	"ERR_DWT_UNWEIGHT"
 };
 
 // Shift count and auxiliary arrays used to support rotated-residue computations:
@@ -4100,6 +4101,166 @@ and related params as per the PrimeNet v5 API - Mlucas supports only a subset of
 		char    *comment;    // Comment line in worktodo.txt
 	}
 ***************************************************************************************/
+/* -report {file}: one JSON object per line for each radix set and each FFT length a self-test tries, and one
+at the end of the run, for programs which run the self-tests and need their outcome without parsing the text
+written for people. The status of a radix set is derived by selftest_classify() from what happened to it, and
+the self-test's own counters (nfail_wrong, nfail_unusable, ...) are reported next to it unchanged: the two
+answer different questions (was this computation right? can this FFT length get a cfg-file entry?).
+*/
+enum selftest_status { ST_PASSED, ST_UNVERIFIED, ST_WRONG, ST_ROUNDOFF, ST_HALTED, ST_SKIPPED, ST_NSTATUS };
+static const char *selftest_status_name[ST_NSTATUS] = { "passed", "unverified", "wrong", "roundoff", "halted", "skipped" };
+// How the residue of a radix set was checked: against the reference table, against the first radix set which
+// completed at this FFT length (consensus), not at all because it is that first one (anchor), or not at all:
+enum selftest_check { CHECK_NONE, CHECK_ANCHOR, CHECK_REFERENCE, CHECK_CONSENSUS };
+static const char *selftest_check_name[] = { "none", "anchor", "reference", "consensus" };
+static FILE *selftest_report_fp = 0x0;
+
+/* The status of one radix set. agreed is 1 or 0 for a residue compared with the reference or the consensus,
+-1 when nothing was compared. roe_exceeded is the self-test's roundoff limit test. In order:
+- skipped: never computed - a leading radix the build lacks (ERR_RADIX0_UNAVAILABLE), or a radix set rejected
+  before computing (ERR_SKIP_RADIX_SET, and ERR_ASSERT, which every caller returns only for such rejections:
+  thread counts, shifted residues with a leading radix < 16, FFT lengths too small for the SIMD width);
+- wrong: a residue which differs from the reference or from the consensus, or is identically zero - also when
+  the roundoff limit was exceeded too, since the radix sets tried here are ones the build normally gets right;
+- halted: any other error stopped the run (ERR_CARRY, ERR_ROUNDOFF, ERR_DWT_UNWEIGHT, ...);
+- roundoff: completed without error, but above the roundoff limit, so not used for tuning;
+- passed: completed, within the limit, and its residue was compared and matched;
+- unverified: completed, within the limit, but nothing was compared (an anchor, or no reference). */
+static enum selftest_status selftest_classify(uint32 err, int roe_exceeded, enum selftest_check check, int agreed)
+{
+	err &= 0xff;
+	if(err == ERR_RADIX0_UNAVAILABLE || err == ERR_SKIP_RADIX_SET || err == ERR_ASSERT)
+		return ST_SKIPPED;
+	if(err == ERR_INCORRECT_RES64 || agreed == 0)
+		return ST_WRONG;
+	if(err)
+		return ST_HALTED;
+	if(roe_exceeded)
+		return ST_ROUNDOFF;
+	return (check == CHECK_REFERENCE || check == CHECK_CONSENSUS) ? ST_PASSED : ST_UNVERIFIED;
+}
+
+/* How ernstMain() checked a residue it decided on itself: against the table when there is a reference and the
+run completed (a mismatch returns ERR_INCORRECT_RES64), not at all otherwise: */
+static enum selftest_check selftest_table_check(bool have_ref, uint32 err)
+{
+	err &= 0xff;
+	return (have_ref && (!err || err == ERR_INCORRECT_RES64)) ? CHECK_REFERENCE : CHECK_NONE;
+}
+
+static int selftest_table_agreed(bool have_ref, uint32 err)
+{
+	if(selftest_table_check(have_ref, err) != CHECK_REFERENCE)
+		return -1;
+	return (err & 0xff) != ERR_INCORRECT_RES64;
+}
+
+/* Every write to the report is checked: a caller which asked for a report cannot trust a run whose report is
+incomplete, so a failed write (ENOSPC, EIO, ...) ends the run with exit status 3, which the self-test does not
+otherwise use. A reader which goes away ends it by SIGPIPE, as for any pipe. */
+static void selftest_report_printf(const char *fmt, ...)
+{
+	va_list args;
+	int ret;
+	va_start(args, fmt);
+	ret = vfprintf(selftest_report_fp, fmt, args);
+	va_end(args);
+	if(ret < 0) {
+		fprintf(stderr, "ERROR: unable to write the -report file: %s\n", strerror(errno));
+		exit(3);
+	}
+}
+
+static void selftest_report_flush(void)
+{
+	if(fflush(selftest_report_fp) != 0 || ferror(selftest_report_fp)) {
+		fprintf(stderr, "ERROR: unable to write the -report file: %s\n", strerror(errno));
+		exit(3);
+	}
+}
+
+static void selftest_report_counts(const uint32 count[])
+{
+	int i;
+	selftest_report_printf("{");
+	for(i = 0; i < ST_NSTATUS; i++) {
+		selftest_report_printf("%s\"%s\":%u", i ? "," : "", selftest_status_name[i], count[i]);
+	}
+	selftest_report_printf("}");
+}
+
+/* Classifies one radix set, counts it for its FFT length and for the run, and writes its record. Returns the
+status, so that the caller acts on the same one the report shows: */
+static enum selftest_status selftest_record(uint32 count[], uint32 total[], const char *number, uint32 kblocks,
+	int radix_set, uint32 iters, enum selftest_check check, int agreed, uint32 err, int roe_exceeded, double runtime)
+{
+	enum selftest_status st = selftest_classify(err, roe_exceeded, check, agreed);
+	uint32 i, nrad = 0, rad[10] = {0};
+	++count[st];	++total[st];
+	if(!selftest_report_fp)
+		return st;
+	err &= 0xff;
+	get_fft_radices(kblocks, radix_set, &nrad, rad, 10);
+	selftest_report_printf("{\"type\":\"radix_set\",\"number\":\"%s\",\"fft_k\":%u,\"radix_set\":%d,\"radices\":[", number, kblocks, radix_set);
+	for(i = 0; i < nrad; i++) {
+		selftest_report_printf("%s%u", i ? "," : "", rad[i]);
+	}
+	selftest_report_printf("],\"iters\":%u,\"status\":\"%s\",\"check\":\"%s\",\"agreed\":%s", iters, selftest_status_name[st],
+		selftest_check_name[check], agreed < 0 ? "null" : (agreed ? "true" : "false"));
+	if(err > 0 && err <= ERR_MAX)
+		selftest_report_printf(",\"error\":\"%s\"", err_code[err-1]);
+	else
+		selftest_report_printf(",\"error\":null");
+	// Nothing was computed for a skipped radix set, and a halted run can leave a NaN, which JSON cannot represent:
+	if(st == ST_SKIPPED || MME != MME)
+		selftest_report_printf(",\"max_err\":null");
+	else
+		selftest_report_printf(",\"max_err\":%.9f", MME);
+	selftest_report_printf(",\"roundoff_limit_exceeded\":%s", roe_exceeded ? "true" : "false");
+	if(st == ST_PASSED || st == ST_UNVERIFIED || st == ST_ROUNDOFF) {
+	#ifndef MULTITHREAD	// Unthreaded builds time the run in clock() ticks
+		runtime /= CLOCKS_PER_SEC;
+	#endif
+		selftest_report_printf(",\"seconds\":%.3f}\n", runtime);
+	} else
+		selftest_report_printf(",\"seconds\":null}\n");
+	selftest_report_flush();
+	return st;
+}
+
+/* The record of one FFT length: the self-test's tuning accounting (radix sets which passed, were tried, were
+unavailable in this build; whether that makes the length usable; whether a cfg-file entry was written) and the
+report's own counts of this length's radix_set records, which can differ - see selftest_classify(): */
+static void selftest_report_length(uint32 kblocks, int passed, int tried, int unavailable, int usable, int cfg_written,
+	int complete, const uint32 count[])
+{
+	if(!selftest_report_fp)
+		return;
+	selftest_report_printf("{\"type\":\"fft_length\",\"fft_k\":%u,\"tuning\":{\"passed\":%d,\"tried\":%d,\"unavailable\":%d},"
+		"\"usable\":%s,\"cfg_written\":%s,\"complete\":%s,\"by_status\":", kblocks, passed, tried, unavailable,
+		usable ? "true" : "false", cfg_written ? "true" : "false", complete ? "true" : "false");
+	selftest_report_counts(count);
+	selftest_report_printf("}\n");
+	selftest_report_flush();
+}
+
+// The last record: the totals by status and the exit status the run returns, so the report alone has the verdict:
+static void selftest_report_done(const uint32 total[], int exit_status)
+{
+	if(!selftest_report_fp)
+		return;
+	selftest_report_printf("{\"type\":\"done\",\"by_status\":");
+	selftest_report_counts(total);
+	selftest_report_printf(",\"exit_status\":%d}\n", exit_status);
+	selftest_report_flush();
+	if(fclose(selftest_report_fp) != 0) {
+		selftest_report_fp = 0x0;
+		fprintf(stderr, "ERROR: unable to write the -report file: %s\n", strerror(errno));
+		exit(3);
+	}
+	selftest_report_fp = 0x0;
+}
+
 int 	main(int argc, char *argv[])
 {
 	int		retVal=0;
@@ -4139,6 +4300,12 @@ int 	main(int argc, char *argv[])
 	uint32 ncase_pass = 0;		/* #(FFT length, radix set) cases which ran and gave the right answer */
 	uint32 ncase_skip = 0;		/* #cases which did not run, or ran and gave the wrong answer */
 	uint32 nfft_done = 0;		/* #FFT lengths for which a .cfg entry was written */
+	/* -report: the status of the current radix set, its counts at the current FFT length and in the whole run,
+	and the number tested, e.g. "M173431" - see selftest_record(): */
+	uint32 st_count[ST_NSTATUS] = {0}, st_total[ST_NSTATUS] = {0};
+	int st_roe = 0, st_exit = 0;
+	const char *report_path = 0x0;	// -report: opened once the arguments show a self-test will run
+	char st_number[32];
 	struct res_triplet new_res = {0ull,0ull,0ull};
 	struct testMers*MvecPtr = MersVec;	// Set this to point at either MersVec (the default) or MvecPRP, depending on test type
 
@@ -4301,6 +4468,17 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 			// Must be < 2^32:
 			ASSERT(!(i64arg>>32), "#iters argument must be < 2^32 ... halting.");
 			iters = (uint32)i64arg;
+		}
+
+		else if(STREQ(stFlag, "-report"))
+		{
+			if(nargs >= argc) {
+				fprintf(stderr,"ERROR: -report needs a file name.\n");	exit(EXIT_FAILURE);
+			}
+			if(report_path) {
+				fprintf(stderr,"ERROR: only one -report option may be given per run.\n");	exit(EXIT_FAILURE);
+			}
+			report_path = argv[nargs++];
 		}
 
 		else if(STREQ(stFlag, "-fft") || STREQ(stFlag, "-fftlen"))
@@ -4636,6 +4814,19 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 	// Use selfTest == TRUE or -iters (in the single-FFT-length-timing case) to differentiate between timing-test and production runs.
 	// In fact it eases the logic to explicitly set selfTest = TRUE whenever iters is set (but not nec. the converse), so do that here:
 	if(iters) selfTest = TRUE;
+
+	if(report_path) {
+		// -report describes self-tests only: a production run would create the file and never write a record,
+		// which a caller could not tell from a killed run.
+		if(!selfTest) {
+			fprintf(stderr,"ERROR: -report needs a self-test (-s, or -fft with -iters).\n");	exit(EXIT_FAILURE);
+		}
+		// Append mode, so that a FIFO or a /dev/fd/N of the caller works and an existing file is kept:
+		selftest_report_fp = fopen(report_path, "a");
+		if(!selftest_report_fp) {
+			fprintf(stderr,"ERROR: unable to open the -report file %s: %s\n", report_path, strerror(errno));	exit(3);
+		}
+	}
 
 	// A user-specified self-test exponent (-m) or Fermat index (-f) is stored in the empty 0-pad slot of
 	// MvecPtr[]/FermVec[], whose reference residues are 0. The residue-verification path (below) then treats
@@ -5019,6 +5210,11 @@ TIMING_TEST_LOOP:
 		radix_best = -1;
 		nradix_set_succeed = 0;
 		nradix_set_skipped = 0;	// #radix-sets this build has no implementation for - not failures, see below
+		memset(st_count, 0, sizeof(st_count));
+		if(modType == MODULUS_TYPE_FERMAT)
+			snprintf(st_number, sizeof(st_number), "F%u", FermVec[xNum].Fidx);
+		else
+			snprintf(st_number, sizeof(st_number), "M%" PRIu64, MvecPtr[xRow].exponent);
 
 		/* If user-specified radix set, do only that one: */
 		if(radset >= 0)
@@ -5038,6 +5234,9 @@ TIMING_TEST_LOOP:
 
 		while(get_fft_radices(iarg, radix_set, &NRADICES, RADIX_VEC, 10) == 0)	/* Try all the radix sets available for this FFT length. */
 		{
+			// ernstMain() resets the roundoff maximum only once it starts iterating, so a radix set rejected before
+			// that would otherwise be judged on the roundoff of the one before it:
+			MME = 0.0;
 			if(modType == MODULUS_TYPE_FERMAT)
 			{
 				// Zero means "no reference": ernstMain then stores the computed value instead of comparing.
@@ -5063,14 +5262,18 @@ TIMING_TEST_LOOP:
 			/*** (to-do: factor in #occurrences) ***/
 			// AME,MME contain avgMaxErr and maxMaxErr for iter-interval, ROE_ITER holds #maxErr > 0.40625;	ROE_VAL recapitulates MME
 			// (meaning we can use it to store some additional ROE-related measure should that become desirable in the future):
-			if(selfTest && ( !userSetExponent && ((iters == 100) || (iters == 1000) || (iters == 10000)) )
+			st_roe = selfTest && ( !userSetExponent && ((iters == 100) || (iters == 1000) || (iters == 10000)) )
 			&&	 ( (iters ==   100 && MME > 0.40625)	// Even a single ROE unacceptable for such a short run
 				|| (iters ==  1000 && MME > 0.42   )
-				|| (iters == 10000 && MME >=0.4375 ) ) )
+				|| (iters == 10000 && MME >=0.4375 ) );
+			if(st_roe)
 			{
 				fprintf(stderr, "***** Excessive level of roundoff error detected - this radix set will not be used. *****\n");
 				++ncase_skip;
+				selftest_record(st_count, st_total, st_number, iarg, radix_set, iters,
+					selftest_table_check(have_ref, retVal), selftest_table_agreed(have_ref, retVal), retVal, st_roe, runtime);
 				if(radset >= 0) {	// If user-specified radix set, do only that one:
+					selftest_report_length(iarg, 0, 1, 0, FALSE, FALSE, TRUE, st_count);
 					++nfail_unusable; goto DONE;
 				}
 				runtime = 0.0; ++radix_set; continue;
@@ -5083,8 +5286,8 @@ TIMING_TEST_LOOP:
 				// self-rejections, and the mers|fermat_mod_square guards on known-broken leading radices. That is
 				// "not applicable", not "computed the wrong answer", so it must not count against this FFT length
 				// in the pass-fraction test below: a length whose remaining radix sets are all correct should still
-				// get a cfg-file entry. Note we deliberately do NOT extend this to ERR_ASSERT, which the mod_square
-				// routines also return for the genuine "max_fp < 0.01 during DWT-unweighting" numerical failure -
+				// get a cfg-file entry. Note we deliberately do NOT extend this to ERR_DWT_UNWEIGHT, which the mod_square
+				// routines return for the genuine "max_fp < 0.01 during DWT-unweighting" numerical failure -
 				// that one is a wrong-answer signal and must keep counting as a failure.
 				if(retVal == ERR_RADIX0_UNAVAILABLE) {
 					nradix_set_skipped++;
@@ -5100,7 +5303,11 @@ TIMING_TEST_LOOP:
 				++ncase_skip;
 				if((retVal & 0xff) == ERR_INCORRECT_RES64)
 					++nfail_wrong;
+				selftest_record(st_count, st_total, st_number, iarg, radix_set, iters,
+					selftest_table_check(have_ref, retVal), selftest_table_agreed(have_ref, retVal), retVal, st_roe, runtime);
 				if(radset >= 0) {	// If user-specified radix set, do only that one:
+					i = (retVal == ERR_RADIX0_UNAVAILABLE);	// #216 leaves these out of the radix sets tried
+					selftest_report_length(iarg, 0, 1-i, i, FALSE, FALSE, TRUE, st_count);
 					if((retVal & 0xff) != ERR_INCORRECT_RES64) ++nfail_unusable;
 					goto DONE;
 				}
@@ -5108,6 +5315,9 @@ TIMING_TEST_LOOP:
 			}
 			else if(radset >= 0)	// If user-specified radix set, do only that one:
 			{
+				selftest_record(st_count, st_total, st_number, iarg, radix_set, iters,
+					selftest_table_check(have_ref, retVal), selftest_table_agreed(have_ref, retVal), retVal, st_roe, runtime);
+				selftest_report_length(iarg, 1, 1, 0, TRUE, FALSE, TRUE, st_count);
 				++ncase_pass;	goto DONE;
 			}
 			else if(new_data)	// New self-test residues being computed - write to .cfg file if get a consensus value:
@@ -5126,6 +5336,7 @@ TIMING_TEST_LOOP:
 					new_res.sh2 = Res36m1;
 					nradix_set_succeed++;	// This assumes when doing such a new-data-selftest the initial radset gives the correct result,
 											// which may not be justified, but we can add fancier consensus-weighing logic later, if needed.
+					selftest_record(st_count, st_total, st_number, iarg, radix_set, iters, CHECK_ANCHOR, -1, retVal, st_roe, runtime);
 				}
 				else if			// All subsequent radix sets must match to produce a consensus result:
 				(
@@ -5135,6 +5346,7 @@ TIMING_TEST_LOOP:
 				)
 				{
 					nradix_set_succeed++;
+					selftest_record(st_count, st_total, st_number, iarg, radix_set, iters, CHECK_CONSENSUS, 1, retVal, st_roe, runtime);
 				} else {
 					// Res64 is invariant under choice of radix set, so a mismatch here means one of the
 					// two radix sets is computing the wrong answer. With no stored reference we cannot
@@ -5143,10 +5355,12 @@ TIMING_TEST_LOOP:
 					fprintf(stderr, " current   = %016" PRIX64 ", %11.0f, %11.0f\n", Res64      ,(double)Res35m1    ,(double)Res36m1    );
 					fprintf(stderr, " consensus = %016" PRIX64 ", %11.0f, %11.0f\n", new_res.sh0,(double)new_res.sh1,(double)new_res.sh2);
 					++nfail_wrong;	++ncase_skip;
+					selftest_record(st_count, st_total, st_number, iarg, radix_set, iters, CHECK_CONSENSUS, 0, retVal, st_roe, runtime);
 					runtime = 0.0; ++radix_set; continue;
 				}
 			} else {	// If not a new-data self-tests (i.e. it's a regular -s one), getting here means the current radset succeeded:
 				nradix_set_succeed++;
+				selftest_record(st_count, st_total, st_number, iarg, radix_set, iters, CHECK_REFERENCE, 1, retVal, st_roe, runtime);
 			}
 			++ncase_pass;
 
@@ -5183,6 +5397,8 @@ TIMING_TEST_LOOP:
 		// FFT length whose remaining radix sets all produce the correct residue. When every set was skipped the
 		// (radix_best < 0) test still catches the length, so no cfg entry gets written on a vacuous 0-of-0.
 		nradix_set_tried = radix_set - nradix_set_skipped;	// #radix-sets actually attempted by this build
+		i = !(radix_best < 0 || runtime_best == 0.0 || nradix_set_succeed < (nradix_set_tried+1)/2);	// Usable: gets a cfg-file entry
+		selftest_report_length(iarg, nradix_set_succeed, nradix_set_tried, nradix_set_skipped, i, i, TRUE, st_count);
 		if(radix_best < 0 || runtime_best == 0.0 || nradix_set_succeed < (nradix_set_tried+1)/2)
 		{
 			sprintf(cbuf, "WARNING: %d of %d radix-sets at FFT length %u K passed (%d skipped as unavailable in this build) - skipping it. PLEASE CHECK YOUR BUILD OPTIONS.\n",nradix_set_succeed,nradix_set_tried,iarg,nradix_set_skipped);
@@ -5272,6 +5488,8 @@ DONE:
 
 	Callers wanting the strongest gate should treat any nonzero status as failure; callers on a host
 	with a known-marginal FFT length can gate on status 1 alone and still catch every wrong answer. */
+	st_exit = (selfTest && (nfail_wrong | nfail_unusable)) ? (nfail_wrong ? 1 : 2) : 0;
+	selftest_report_done(st_total, st_exit);
 	if(selfTest) {
 		/* Always print a one-glance summary, pass or fail. Without it the only record of a radix set
 		having been skipped is a line buried thousands of lines up in the log, which is how e.g. the
@@ -5287,11 +5505,11 @@ DONE:
 			if(nfail_unusable)
 				fprintf(stderr, "    %u FFT length(s) had too few usable radix sets and were skipped - they were NOT tested.\n",nfail_unusable);
 			fprintf(stderr, "\n  Done ...\n\n");
-			return nfail_wrong ? 1 : 2;
+			return st_exit;
 		}
 	}
 	fprintf(stderr, "\n  Done ...\n\n");
-	return(0);
+	return st_exit;
 }
 
 /******************/
@@ -5381,7 +5599,7 @@ void	printMlucasErrCode(uint32 ierr)
 
 	if(i == 0)
 		fprintf(stderr, "\n Return with error code 0 - no errors.\n");
-	else if(i < ERR_MAX)
+	else if(i <= ERR_MAX)
 		fprintf(stderr, "\n Return with code %s\n", err_code[i-1]);
 	else
 		fprintf(stderr, "\n Return with unknown error error code %u - suggest running under a debugger.\n\n",(uint32)ierr);
@@ -7177,3 +7395,4 @@ void write_fft_debug_data(double a[], int jlo, int jhi)
 /*********************/
 
 /*********************/
+
