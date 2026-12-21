@@ -2593,9 +2593,12 @@ MME = 0;
 				double t0 = getRealTime();
 				int jd, jp, mism = 0;
 				convert_res_bytewise_FP((uint8*)s2chk_A, s2chk, n, p);	// s2chk = A, pure-int
-				modpow(s2chk, a, TRUE , (uint64)bigstep*bigstep, func_mod_square, p, n, scrnFlag,&tdif2);	// s2chk = A^(D^2)
-				modpow(s2chk, a, FALSE, (uint64)k*k, func_mod_square, p, n, scrnFlag,&tdif2);			// s2chk = A^((kD)^2)
+				// An interrupt here leaves the check incomplete, not failed: return it, as the main loop does. The .s2 write
+				// comes after this check, so the run resumes from the previous checkpoint:
+				if((ierr = modpow(s2chk, a, TRUE , (uint64)bigstep*bigstep, func_mod_square, p, n, scrnFlag,&tdif2)) == ERR_INTERRUPT) return ierr;	// s2chk = A^(D^2)
+				if((ierr = modpow(s2chk, a, FALSE, (uint64)k*k, func_mod_square, p, n, scrnFlag,&tdif2)) == ERR_INTERRUPT) return ierr;			// s2chk = A^((kD)^2)
 				ierr = func_mod_square(s2chk, 0x0, n, 0,1, 4ull + 1ull, p, scrnFlag,&tdif2, FALSE, 0x0);	// fwd-FFT, as [1b] does for mult[0]
+				if(ierr == ERR_INTERRUPT) return ierr;
 				s2chk_tdur = getRealTime() - t0; s2chk_tlast = getRealTime();
 				/* Compare the n data words only, not all npad: with array padding on (FFT length > 32K) nothing above
 				writes the padding slots of s2chk[], while those of mult[0] are whatever its source array held, so a
