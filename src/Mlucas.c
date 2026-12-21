@@ -445,6 +445,7 @@ uint32	ernstMain
 */
 	/*clock_t clock1, clock2;	Moved these to [mers|fermat]_mod_square.c */
 	double tdiff,tdif2;
+	double pm1_ame_sum = 0.0, pm1_mme_max = 0.0, pm1_tdiff_sum = 0.0;	// Command-line p-1: totals over the stage 1 intervals before the last
   #define SIZE 256
 	time_t calendar_time;
 	struct tm *local_time, *gm_time;
@@ -1090,8 +1091,9 @@ with the default #threads = 1 and affinity set to logical core 0, unless user ov
 		{
 			ASSERT(nbits_in_p <= MAX_PRIMALITY_TEST_BITS, "Inputs this large only permitted for trial-factoring.");
 			// The per-assignment reset at RANGE_BEG cleared the bounds main() parsed from -b1/-b2/-b2_start; restore them:
+			// Don't run pm1_check_bounds() on them here: the stage 1 setup below does, and it is not idempotent - with b2 < b1
+			// (no stage 2) it sets B2_start = B1 > B2, which a second check rejects:
 			B1 = CMDLINE_B1; B2 = CMDLINE_B2; B2_start = CMDLINE_B2_START;
-			pm1_check_bounds();
 			if(B2 > B1)
 				fprintf(stderr,"INFO: A command-line p-1 run does Stage 1 only; ignoring b2 = %" PRIu64 ". Stage 2 needs a Pminus1= entry in the %s file.\n",B2,WORKFILE);
 			// Proper setting of timing_test_iters in this case needs us to compute the stage 1 prime-powers product:
@@ -2413,6 +2415,11 @@ READ_RESTART_FILE:
 			goto SETUP_FFT;
 		}
 	  #endif
+		// A command-line p-1 stage 1 runs as several intervals, and each one resets AME, MME and tdiff. Carry this interval's
+		// into whole-run totals, which the summary below adds the final interval's to:
+		if(INTERACT && TEST_TYPE == TEST_TYPE_PM1) {
+			pm1_ame_sum += AME;	pm1_mme_max = MAX(pm1_mme_max, MME);	pm1_tdiff_sum += tdiff;
+		}
 		/*...reset loop parameters and begin next iteration cycle...	*/
 		ilo = ihi;
 		ihi = ilo+ITERS_BETWEEN_CHECKPOINTS;
@@ -2425,6 +2432,9 @@ READ_RESTART_FILE:
 	}
 
 	/*...For timing tests, print timing and 64-bit residue and return timing via arglist runtime ptr...	*/
+	if(INTERACT && TEST_TYPE == TEST_TYPE_PM1) {	// Whole-run totals, not just the final stage 1 interval's
+		AME += pm1_ame_sum;	MME = MAX(MME, pm1_mme_max);	tdiff += pm1_tdiff_sum;
+	}
 	*runtime = tdiff;
 
 	/* If Selftest mode... */
@@ -5035,7 +5045,11 @@ TIMING_TEST_LOOP:
 		// A command-line p-1 run is not a timing test: its residue is a stage 1 one, and its runtime covers PM1_S1_PROD_BITS
 		// iterations rather than iters, so neither belongs in the cfg file:
 		if(testType == TEST_TYPE_PM1) {
-			// Nothing to record
+			// Nothing to record. A radix set that completes the run ends the loop above, so getting here means none did:
+			if(radix_best < 0) {
+				sprintf(cbuf, "WARNING: none of the %d radix-sets tried at FFT length %u K completed this p-1 run (%d skipped as unavailable in this build). PLEASE CHECK YOUR BUILD OPTIONS.\n",nradix_set_tried,iarg,nradix_set_skipped);
+				fprintf(stderr,"%s", cbuf);
+			}
 		}
 		// If get no successful reference-Res64-matching results, or less than half of results @this FFT length match, skip it:
 		else if(radix_best < 0 || runtime_best == 0.0 || nradix_set_succeed < (nradix_set_tried+1)/2)
