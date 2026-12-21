@@ -4968,7 +4968,10 @@ TIMING_TEST_LOOP:
 					goto DONE;
 				runtime = 0.0; ++radix_set; continue;
 			}
-			else if(radset >= 0)	// If user-specified radix set, do only that one:
+			// If user-specified radix set, do only that one. Likewise stop at the first radix set to complete a command-line
+			// p-1 run: its stage 1 and GCD have been done, there is no reference residue to compare against and nothing goes
+			// into the cfg file, so running the remaining radix sets would only repeat the whole computation for each of them:
+			else if(radset >= 0 || testType == TEST_TYPE_PM1)
 			{
 				goto DONE;
 			}
