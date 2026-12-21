@@ -8386,8 +8386,16 @@ uint64 *convert_base10_char_mi64(const char*char_buf, uint32 *len)
 			mi64_vec[(*len)++] = tmp;
 		}
 
-		*len += mi64_add_scalar(mi64_vec, curr_digit, mi64_vec, *len);
-		ASSERT(*len <= LEN_MAX,"len <= LEN_MAX");
+		/* Adding the digit can carry out of the current top word - e.g. 2^64 = 1844674407370955161*10 + 6 -
+		and that carry must be stored as a new word, not just counted in *len: */
+		tmp = mi64_add_scalar(mi64_vec, curr_digit, mi64_vec, *len);
+		if(tmp != 0) {
+			if(*len == LEN_MAX) {
+				printf("ERROR: Add of last digit overflows in convert_base10_char_mi64: Offending input string = %s\n", char_buf);
+				ASSERT(0,"0");
+			}
+			mi64_vec[(*len)++] = tmp;
+		}
 	}
 	*len = LEN_MAX;	/* Nominal length, so user knows how much memory was allocated */
 	return mi64_vec;

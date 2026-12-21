@@ -5461,6 +5461,7 @@ double	convert_base10_char_double (const char*char_buf)
 			}
 		}
 		curr_mul *= 0.1;	/* Only has an effect if we're to the right of the DP */
+		done_with_leading_whitespace = TRUE;	/* So that whitespace after a digit ends the number */
 		curr_digit = (uint64)(c - CHAROFFSET);
 		ASSERT(curr_digit < 10,"convert_base10_char_double: curr_digit < 10");
 		/* Store 10*currsum in a 128-bit product, so can check for overflow: */
@@ -5474,7 +5475,22 @@ double	convert_base10_char_double (const char*char_buf)
 			fprintf(stderr, "ERROR: Mul-by-10 overflows in convert_base10_char_double: Offending input string = %s\n", char_buf);
 			ASSERT(0,"0");
 		}
-		curr_sum += curr_digit;	/* Since currsum now a multiple of 10, adding a single digit at the low end can't overflow */
+		/* curr_sum is a multiple of 10 here, but adding the digit can still wrap past 2^64-1, e.g. for 18446744073709551616: */
+		if(curr_sum + curr_digit < curr_sum)
+		{
+			fprintf(stderr, "ERROR: Add of last digit overflows in convert_base10_char_double: Offending input string = %s\n", char_buf);
+			ASSERT(0,"0");
+		}
+		curr_sum += curr_digit;
+	}
+	/* Only whitespace may follow the number: before, whitespace between digits was skipped, so "4 2" read as 42 */
+	for( ; char_buf[i] != '\0'; i++)
+	{
+		if(!isspace((unsigned char)char_buf[i]))
+		{
+			fprintf(stderr,"convert_base10_char_double: non-digit character '%c' at offset %u in input string %s\n", char_buf[i], i, char_buf);
+			ASSERT(0,"0");
+		}
 	}
 
 	/* If we encountered no DP we simply convert the pure-integer curr_sum to double
@@ -5557,6 +5573,11 @@ uint96	convert_base10_char_uint96 (const char*char_buf)
 {
 	uint96 rslt;
 	uint128 t128 = convert_base10_char_uint128(char_buf);
+	if(t128.d1 >> 32)	/* Doesn't fit in 96 bits: the (uint32) narrowing below used to drop the excess silently */
+	{
+		fprintf(stderr, "ERROR: convert_base10_char_uint96: input string %s overflows uint96.\n", char_buf);
+		ASSERT(0,"0");
+	}
 	rslt.d0 = t128.d0;
 	rslt.d1 = (uint32)t128.d1;
 	return rslt;
@@ -5602,6 +5623,7 @@ uint128	convert_base10_char_uint128(const char*char_buf)
 				ASSERT(0,"0");
 			}
 		}
+		done_with_leading_whitespace = TRUE;	/* So that whitespace after a digit ends the number */
 		curr_digit = (uint64)(c - CHAROFFSET);
 		ASSERT(curr_digit < 10,"util.c: curr_digit < 10");
 		/* currsum *= 10, and check for overflow: */
@@ -5611,13 +5633,32 @@ uint128	convert_base10_char_uint128(const char*char_buf)
 			if(len == LEN_MAX)
 			{
 				fprintf(stderr, "ERROR: Mul-by-10 overflows in CONVERT_BASE10_CHAR_UINT128: Offending input string = %s\n", char_buf);
-				ASSERT(len <= LEN_MAX,"len <= LEN_MAX");
+				ASSERT(0,"0");	/* Not ASSERT(len <= LEN_MAX): that always holds here, so it went on to write curr_sum[LEN_MAX] */
 			}
 			curr_sum[len++] = tmp;
 		}
 
-		len += mi64_add_scalar(curr_sum, curr_digit, curr_sum, len);
-		ASSERT(len <= LEN_MAX,"len <= LEN_MAX");
+		/* Adding the digit can carry out of the current top word - e.g. 2^64 = 1844674407370955161*10 + 6 -
+		and that carry must be stored as a new word, not just counted in len: */
+		tmp = mi64_add_scalar(curr_sum, curr_digit, curr_sum, len);
+		if(tmp != 0)
+		{
+			if(len == LEN_MAX)
+			{
+				fprintf(stderr, "ERROR: Add of last digit overflows in CONVERT_BASE10_CHAR_UINT128: Offending input string = %s\n", char_buf);
+				ASSERT(0,"0");
+			}
+			curr_sum[len++] = tmp;
+		}
+	}
+	/* Only whitespace may follow the number: before, whitespace between digits was skipped, so "4 2" read as 42 */
+	for( ; char_buf[i] != '\0'; i++)
+	{
+		if(!isspace((unsigned char)char_buf[i]))
+		{
+			fprintf(stderr,"convert_base10_char_uint128: non-digit character '%c' at offset %u in input string %s\n", char_buf[i], i, char_buf);
+			ASSERT(0,"0");
+		}
 	}
 
 	x128.d0 = curr_sum[0];
@@ -5665,6 +5706,7 @@ uint192	convert_base10_char_uint192(const char*char_buf)
 				ASSERT(0,"0");
 			}
 		}
+		done_with_leading_whitespace = TRUE;	/* So that whitespace after a digit ends the number */
 		curr_digit = (uint64)(c - CHAROFFSET);
 		ASSERT(curr_digit < 10,"util.c: curr_digit < 10");
 		/* currsum *= 10, and check for overflow: */
@@ -5674,13 +5716,32 @@ uint192	convert_base10_char_uint192(const char*char_buf)
 			if(len == LEN_MAX)
 			{
 				fprintf(stderr, "ERROR: Mul-by-10 overflows in CONVERT_BASE10_CHAR_UINT192: Offending input string = %s\n", char_buf);
-				ASSERT(len <= LEN_MAX,"len <= LEN_MAX");
+				ASSERT(0,"0");	/* Not ASSERT(len <= LEN_MAX): that always holds here, so it went on to write curr_sum[LEN_MAX] */
 			}
 			curr_sum[len++] = tmp;
 		}
 
-		len += mi64_add_scalar(curr_sum, curr_digit, curr_sum, len);
-		ASSERT(len <= LEN_MAX,"len <= LEN_MAX");
+		/* Adding the digit can carry out of the current top word - e.g. 2^64 = 1844674407370955161*10 + 6 -
+		and that carry must be stored as a new word, not just counted in len: */
+		tmp = mi64_add_scalar(curr_sum, curr_digit, curr_sum, len);
+		if(tmp != 0)
+		{
+			if(len == LEN_MAX)
+			{
+				fprintf(stderr, "ERROR: Add of last digit overflows in CONVERT_BASE10_CHAR_UINT192: Offending input string = %s\n", char_buf);
+				ASSERT(0,"0");
+			}
+			curr_sum[len++] = tmp;
+		}
+	}
+	/* Only whitespace may follow the number: before, whitespace between digits was skipped, so "4 2" read as 42 */
+	for( ; char_buf[i] != '\0'; i++)
+	{
+		if(!isspace((unsigned char)char_buf[i]))
+		{
+			fprintf(stderr,"convert_base10_char_uint192: non-digit character '%c' at offset %u in input string %s\n", char_buf[i], i, char_buf);
+			ASSERT(0,"0");
+		}
 	}
 
 	x192.d0 = curr_sum[0];
@@ -5729,6 +5790,7 @@ uint256	convert_base10_char_uint256(const char*char_buf)
 				ASSERT(0,"0");
 			}
 		}
+		done_with_leading_whitespace = TRUE;	/* So that whitespace after a digit ends the number */
 		curr_digit = (uint64)(c - CHAROFFSET);
 		ASSERT(curr_digit < 10,"util.c: curr_digit < 10");
 		/* currsum *= 10, and check for overflow: */
@@ -5738,13 +5800,32 @@ uint256	convert_base10_char_uint256(const char*char_buf)
 			if(len == LEN_MAX)
 			{
 				fprintf(stderr, "ERROR: Mul-by-10 overflows in CONVERT_BASE10_CHAR_UINT256: Offending input string = %s\n", char_buf);
-				ASSERT(len <= LEN_MAX,"len <= LEN_MAX");
+				ASSERT(0,"0");	/* Not ASSERT(len <= LEN_MAX): that always holds here, so it went on to write curr_sum[LEN_MAX] */
 			}
 			curr_sum[len++] = tmp;
 		}
 
-		len += mi64_add_scalar(curr_sum, curr_digit, curr_sum, len);
-		ASSERT(len <= LEN_MAX,"len <= LEN_MAX");
+		/* Adding the digit can carry out of the current top word - e.g. 2^64 = 1844674407370955161*10 + 6 -
+		and that carry must be stored as a new word, not just counted in len: */
+		tmp = mi64_add_scalar(curr_sum, curr_digit, curr_sum, len);
+		if(tmp != 0)
+		{
+			if(len == LEN_MAX)
+			{
+				fprintf(stderr, "ERROR: Add of last digit overflows in CONVERT_BASE10_CHAR_UINT256: Offending input string = %s\n", char_buf);
+				ASSERT(0,"0");
+			}
+			curr_sum[len++] = tmp;
+		}
+	}
+	/* Only whitespace may follow the number: before, whitespace between digits was skipped, so "4 2" read as 42 */
+	for( ; char_buf[i] != '\0'; i++)
+	{
+		if(!isspace((unsigned char)char_buf[i]))
+		{
+			fprintf(stderr,"convert_base10_char_uint256: non-digit character '%c' at offset %u in input string %s\n", char_buf[i], i, char_buf);
+			ASSERT(0,"0");
+		}
 	}
 
 	x256.d0 = curr_sum[0];
