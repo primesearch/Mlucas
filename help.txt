@@ -150,6 +150,9 @@ The (very rough) time estimates are for 1000 iterations done using 4 or more cor
 	answer (residue mismatch, disagreement between radix sets at one FFT length, or an
 	identically-zero residue); 2 if there were no wrong answers but some FFT length had too few
 	usable radix sets to be tested at all. A one-line summary is printed at the end either way.
+	A self-test stopped by a signal (Ctrl-C, SIGTERM, ...) is not completed: it ends as that signal
+	would have, so a shell reports 128 plus the signal number (130 for Ctrl-C, 143 for SIGTERM), and
+	no summary is printed.
 
  -s xl		[The 'h' form is short for 'huge'.] Runs 100 or 1000-iteration self-tests on a set
  -s h		of 16 M(p), covering FFT lengths 64M-240M. This will take several days on a fast CPU.

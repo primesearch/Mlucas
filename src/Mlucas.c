@@ -2113,9 +2113,20 @@ READ_RESTART_FILE:
 			convert_res_FP_bytewise(b, (uint8 *)e_uint64_ptr, n, p, &i1,&i2,&i3);
 		}
 
-		// In interactive-timing-test (e.g. self-tests) mode, do immediate-exit-sans-savefile-write on signal:
-		if(INTERACT && (ierr == ERR_INTERRUPT))
-			exit(0);
+		// In interactive-timing-test (e.g. self-tests) mode, do immediate-exit-sans-savefile-write on signal.
+		// v21: not with status 0, which read as a clean self-test to any caller gating on the exit status.
+		// End the way the signal's default action would have, so the parent sees "killed by SIGINT" etc.
+		// (shells report 128+signo, e.g. 130 for Ctrl-C, 143 for SIGTERM); Windows has no such convention,
+		// so there exit with 128+signo directly. A signal never recorded can only be a missing handler:
+		if(INTERACT && (ierr == ERR_INTERRUPT)) {
+			int signo = MLUCAS_INTERRUPT_SIGNO ? (int)MLUCAS_INTERRUPT_SIGNO : SIGINT;
+			fprintf(stderr, "Self-test interrupted by signal %d - not completed.\n", signo);
+		#ifndef __MINGW32__
+			signal(signo, SIG_DFL);
+			raise(signo);
+		#endif
+			exit(128 + signo);	// If the default action did not end the process
+		}
 
 		// In non-interactive (production-run) mode, write a consistent savefile and exit gracefully on signal.
 		// This block runs on the main thread at a safe point: the inner mod-squaring loop exited cleanly
