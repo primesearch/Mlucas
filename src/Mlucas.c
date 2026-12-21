@@ -2310,7 +2310,11 @@ READ_RESTART_FILE:
 		it makes no further update and so never does the final check: it could report a result no check has covered. So
 		exit without one. The last checkpoint, at this interval's start, precedes the final update, so resuming from it
 		redoes the update and then the check: */
-		if(!INTERACT && gchk_final && (ierr == ERR_INTERRUPT || !MLUCAS_KEEP_RUNNING)) {
+		// One read of the stop flag, shared by this guard and the G-check selector below: read twice, a signal arriving in
+		// between would pass the guard yet skip the final check. One arriving after this read reaches the check itself,
+		// which then exits without a savefile (see the ERR_INTERRUPT handling after its mod-squaring call):
+		const int keep_running = MLUCAS_KEEP_RUNNING;
+		if(!INTERACT && gchk_final && (ierr == ERR_INTERRUPT || !keep_running)) {
 			snprintf(cbuf,sizeof(cbuf),"Received quit signal (%d) after the last Gerbicz checkproduct update (iteration %u) but before the final Gerbicz check: exiting without writing a savefile. The run will resume from its last checkpoint, at iteration %u, and redo the final check.\n",(int)MLUCAS_INTERRUPT_SIGNO,gchk_iter,ilo);
 			mlucas_fprint(cbuf,1);
 			exit(0);
@@ -2426,7 +2430,7 @@ READ_RESTART_FILE:
 		*/
 		i = ITERS_BETWEEN_GCHECKS; j = ITERS_BETWEEN_GCHECK_UPDATES;
 		if(!gchk_final) gchk_iter = ihi;
-		if(MLUCAS_KEEP_RUNNING && DO_GCHECK && (gchk_final || ((ilo/j < ihi/j) && (ihi % i) == 0))) {
+		if(keep_running && DO_GCHECK && (gchk_final || ((ilo/j < ihi/j) && (ihi % i) == 0))) {
 			// Un-updated copy of the checkproduct saved in [d]; square that ITERS_BETWEEN_GCHECK_UPDATES times...
 			/*
 			Mar 2022: User hit assertion-exit below ... had set CheckInterval = 1000 = ITERS_BETWEEN_GCHECK_UPDATES,
