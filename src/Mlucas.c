@@ -61,6 +61,9 @@ int REINIT_LOCAL_DATA_TABLES = 0;
 // Normally = True; set = False on quit-signal-received to allow desired code sections to and take appropriate action.
 // volatile sig_atomic_t: written by the async signal handler, polled by the main control loop (see Mdata.h note).
 volatile sig_atomic_t MLUCAS_KEEP_RUNNING = 1;
+// Set while a Gerbicz checkproduct update is in progress: sig_handler() then only records the signal in
+// MLUCAS_INTERRUPT_PENDING, and the iteration loop re-raises it once b[] is consistent with the residue:
+volatile sig_atomic_t MLUCAS_DEFER_INTERRUPT = 0, MLUCAS_INTERRUPT_PENDING = 0;
 // Signal number of a received graceful-quit signal, so the main thread can report it safely (0 = none):
 volatile sig_atomic_t MLUCAS_INTERRUPT_SIGNO = 0;
 // v18: Enable savefile-on-interrupt-signal, access to argc/argv outside main():
@@ -249,7 +252,10 @@ uint64 PMAX;		/* maximum exponent allowed depends on max. FFT length allowed
 	void sig_handler(int signo)
 	{
 		MLUCAS_INTERRUPT_SIGNO = signo;	// Record which signal, for the main thread to report safely later
-		MLUCAS_KEEP_RUNNING = 0;		// The main control loop polls this between iterations and quits gracefully
+		if(MLUCAS_DEFER_INTERRUPT)		// Mid-checkproduct-update: re-raised once the update is done
+			MLUCAS_INTERRUPT_PENDING = 1;
+		else
+			MLUCAS_KEEP_RUNNING = 0;	// The main control loop polls this between iterations and quits gracefully
 	}
 
 	/*
@@ -2028,6 +2034,11 @@ READ_RESTART_FILE:
 			// Last  subinterval: [a] !need fwd-weighting and initial-fwd-FFT-pass done on entry but done on exit: mode_flag = 01_2
 			// Intermediate subs: [a] !need fwd-weighting and initial-fwd-FFT-pass done on entry, !undone on exit: mode_flag = 11_2
 				mode_flag = 3 - first_sub - (last_sub<<1);
+				// End any hold-off begun at the previous checkproduct update (see there) and re-raise an interrupt it held off.
+				// This call then returns at once, and the interrupt handling below returns a[] and b[] to pure-integer form for
+				// the checkpoint at iteration i:
+				MLUCAS_DEFER_INTERRUPT = 0;
+				if(MLUCAS_INTERRUPT_PENDING) { MLUCAS_INTERRUPT_PENDING = 0; MLUCAS_KEEP_RUNNING = 0; }
 				ierr = func_mod_square  (a, (int*)arrtmp, n, i,i+itodo, (uint64)mode_flag, p, scrnFlag, &tdif2, update_shift, 0x0);	tdiff += tdif2;
 				if(ierr) {
 					fprintf(stderr,"At iteration %d: mod_square returned with error code[%u] = %s\n",ROE_ITER,ierr,returnMlucasErrCode(ierr));
@@ -2073,6 +2084,14 @@ READ_RESTART_FILE:
 				if(gchk_final) {
 					gchk_iter = i; gchk_first_sub = first_sub;
 				}
+				/* Hold off any interrupt until this checkproduct update is done. a[] has completed iteration i, so the update for i
+				must be in b[] before an interrupt checkpoint is written: otherwise b[] is one update short of the residue and the
+				next Gerbicz check fails (and breaking out of the two calls below would also leave a[] and b[] mid-transform).
+				Once the update is done the held-off interrupt is re-raised at the next subinterval's call, which returns at once, and
+				the regular interrupt path writes a consistent checkpoint at iteration i. Set the deferral flag before testing
+				MLUCAS_KEEP_RUNNING, so a signal that arrives in between is caught by one or the other: */
+				MLUCAS_DEFER_INTERRUPT = 1;
+				if(!MLUCAS_KEEP_RUNNING) { MLUCAS_INTERRUPT_PENDING = 1; MLUCAS_KEEP_RUNNING = 1; }
 				memcpy(c, a, nbytes);	// Copy a into c and do fwd-FFT-only of c:
 				// If going to proceed to actual Gerbicz-check, need to save an un-updated copy of the checkproduct:
 			//	fprintf(stderr,"At Iter %u: copy a[] -> c[]\n",i);
@@ -2088,7 +2107,7 @@ READ_RESTART_FILE:
 				if(ierr) {
 					if(ierr == ERR_INTERRUPT) {
 						fprintf(stderr,"Caught interrupt in fFFT(c) step.\n");
-						break;
+						MLUCAS_DEFER_INTERRUPT = 0;	break;
 					} else {
 						snprintf(cbuf,sizeof(cbuf),"Unhandled Error of type[%u] = %s in fFFT(c) step - please send e-mail to ewmayer@aol.com with copy of the p*.stat file attached. Proceeding to next assignment...\n",ierr,returnMlucasErrCode(ierr));
 						mlucas_fprint(cbuf,0); ASSERT(0,cbuf);
@@ -2120,13 +2139,16 @@ READ_RESTART_FILE:
 				if(ierr) {
 					if(ierr == ERR_INTERRUPT) {
 						fprintf(stderr,"Caught interrupt in FFT(b)*FFT(c) step.\n");
-						break;
+						MLUCAS_DEFER_INTERRUPT = 0;	break;
 					} else {
 						snprintf(cbuf,sizeof(cbuf),"Unhandled Error of type[%u] = %s in FFT(b)*FFT(c) step - please send e-mail to ewmayer@aol.com with copy of the p*.stat file attached. Proceeding to next assignment...\n",ierr,returnMlucasErrCode(ierr));
 						mlucas_fprint(cbuf,0); ASSERT(0,cbuf);
 					//	goto GET_NEXT_ASSIGNMENT;
 					}
 				}
+				// Update done. Keep holding off interrupts until the next subinterval's a[] call - or the end of this loop, if
+				// this was the interval's last subinterval - and re-raise any there: an interrupt raised here, or arriving
+				// before then, would end the loop with a[] and b[] still holding their initial fwd-FFT pass.
 			//	fprintf(stderr,"FFT(b)*FFT(c), mode = %u\n",mode_flag);
 				// If not going to proceed to actual Gerbicz-check, save a post-updated copy of the checkproduct,
 				// in order to guard against single-bit or other data corruption in b[] (h/t George Woltman):
@@ -2186,6 +2208,10 @@ READ_RESTART_FILE:
 					}
 				**************************************************************************************************************/
 			}	// end while(!ierr && MLUCAS_KEEP_RUNNING && i < ihi)
+			// An interrupt held off since the interval's last checkproduct update: a[] and b[] are in pure-integer form now,
+			// so re-raise it for the regular end-of-interval checkpoint-and-exit:
+			MLUCAS_DEFER_INTERRUPT = 0;
+			if(MLUCAS_INTERRUPT_PENDING) { MLUCAS_INTERRUPT_PENDING = 0; MLUCAS_KEEP_RUNNING = 0; }
 		} else if(MLUCAS_KEEP_RUNNING) {	// Final partial-length interval skips G-check
 			ierr = func_mod_square  (a, (int*)arrtmp, n, ilo,ihi, 0ull, p, scrnFlag, &tdiff, update_shift, 0x0);
 		} else {
