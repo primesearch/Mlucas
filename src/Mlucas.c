@@ -1636,8 +1636,9 @@ READ_RESTART_FILE:
 				} else {
 					snprintf(cbuf,sizeof(cbuf), "Restart file %s (iteration %" PRIu64 ") FAILED the Jacobi check (symbol = %d, %.1f sec) - its residue is corrupt; trying the next savefile in the chain.\n",g_cstr,itmp64,jsym,jchk_tsec);
 					mlucas_fprint(cbuf,1);
-					// q is a byte-for-byte copy of p, so a p that read fine but fails the check means q would too - skip it:
-					jchk_file = (jchk_file == 0) ? 2 : jchk_file + 1;	goto READ_RESTART_FILE;
+					// Try the next file in the chain, q included: q is written after p, so a crash between the two writes can
+					// leave q holding an older checkpoint than p - one that may still pass. Each file gets its own check:
+					jchk_file++;	goto READ_RESTART_FILE;
 				}
 			}
 			// If user attempts to restart run with different PRP base than it was started with, ignore the new value and continue with the initial one:
@@ -1719,7 +1720,17 @@ READ_RESTART_FILE:
 		else /* if(!fp) */
 		{
 			/* If we're on the primary restart file, set up for secondary: */
-			if(ierr == ERR_GERBICZ_CHECK || s2_continuation) {	// Secondary savefile only exists for regular checkpoint files
+			if(ierr == ERR_GERBICZ_CHECK && gchk_iter <= (uint32)ITERS_BETWEEN_GCHECKS) {
+				/* v21: A Gerbicz check at or below ITERS_BETWEEN_GCHECKS failed - the first regular check, or the end-of-run
+				check of a shorter run - so no .G file exists yet, and the failure message promised a restart from scratch.
+				Do that rather than drop the assignment. As for a .G restart, mod-double the shift so the retry does not
+				repeat any fractional-error aliasing; gchk_nfail and NERR_GCHECK carry over, so a reproducible end-of-run
+				failure still reaches its retry limit: */
+				MOD_ADD64(RES_SHIFT,RES_SHIFT,p,RES_SHIFT);
+				snprintf(cbuf,sizeof(cbuf), "INFO: no last-good-Gerbicz-check file %s yet...restarting run from scratch, with residue shift %" PRIu64 ".\n",g_cstr,RES_SHIFT);
+				mlucas_fprint(cbuf,1);
+				ierr = 0; restart = FALSE;
+			} else if(ierr == ERR_GERBICZ_CHECK || s2_continuation) {	// Secondary savefile only exists for regular checkpoint files
 				snprintf(cbuf,sizeof(cbuf), "INFO: Needed restart file %s not found...moving on to next assignment in %s.\n",g_cstr,WORKFILE);
 				mlucas_fprint(cbuf,1);
 				goto GET_NEXT_ASSIGNMENT;
