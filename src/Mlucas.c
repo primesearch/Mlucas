@@ -2656,10 +2656,18 @@ READ_RESTART_FILE:
 			if(TEST_TYPE == TEST_TYPE_PM1) {
 				if(g3_L != (uint32)ITERS_BETWEEN_GCHECK_UPDATES) {
 					ierr = pm1_gcheck_g3(g3, gchk_bits, gchk_bits_len, n, npad, p, func_mod_square, scrnFlag, &tdif2);
+					if(ierr == ERR_INTERRUPT) {	// A quit signal: exit as the update step above does, from the last checkpoint
+						fprintf(stderr,"Caught interrupt in p-1 Gerbicz-check correction step ... skipping G-check and savefile-update and performing immediate-exit.\n");
+						exit(1);
+					}
 					if(ierr) { snprintf(cbuf,sizeof(cbuf),"Unhandled Error of type[%u] = %s computing 3^(2^L) for the p-1 Gerbicz check.\n",ierr,returnMlucasErrCode(ierr)); mlucas_fprint(cbuf,0); ASSERT(0,cbuf); }
 					g3_L = (uint32)ITERS_BETWEEN_GCHECK_UPDATES;
 				}
 				ierr = pm1_gcheck_apply(d, c, g2, u0, g3, gchk_H, gchk_bits, gchk_bits_len, n, npad, p, func_mod_square, scrnFlag, &tdif2);
+				if(ierr == ERR_INTERRUPT) {	// As for pm1_gcheck_g3() above
+					fprintf(stderr,"Caught interrupt in p-1 Gerbicz-check correction step ... skipping G-check and savefile-update and performing immediate-exit.\n");
+					exit(1);
+				}
 				if(ierr) {
 					snprintf(cbuf,sizeof(cbuf),"Unhandled Error of type[%u] = %s in p-1 Gerbicz-check correction step - please report this with the p*.stat file attached.\n",ierr,returnMlucasErrCode(ierr));
 					mlucas_fprint(cbuf,0); ASSERT(0,cbuf);
