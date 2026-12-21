@@ -164,9 +164,10 @@ echo "-- P2b: resume from savefiles with no check-product at an iteration that i
 d=$(setup p2b); run_until_iter_then_interrupt "$d" 1300000; S=$d/p$P.stat
 it=$(grep -o "Received SIGINT signal: writing savefile at Iter = [0-9]*" "$S" | grep -o "[0-9]*$")
 if [[ -n $it && -f $d/p$P && -f $d/q$P ]]; then
-	# The product is appended last: an 8-byte zero field, then the residue bytes and its 18-byte checksum triplet.
+	# The product is appended last: an 8-byte field holding the block length L it was built with (1000 here,
+	# little-endian), then the residue bytes and its 18-byte checksum triplet.
 	cut=$(( $(stat -c %s "$d/p$P") - (8 + (P+7)/8 + 18) ))
-	if [[ $(od -An -tx1 -j "$cut" -N 8 "$d/p$P" | tr -d ' \n') == 0000000000000000 ]]; then
+	if [[ $(od -An -tx1 -j "$cut" -N 8 "$d/p$P" | tr -d ' \n') == e803000000000000 ]]; then
 		truncate -s "$cut" "$d/p$P"; truncate -s "$cut" "$d/q$P"; ok "stripped the check-product from p/q (interrupted at iteration $it)"
 		run "$d"
 		if (( it % 1000 )); then
