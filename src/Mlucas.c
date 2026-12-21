@@ -2205,7 +2205,9 @@ READ_RESTART_FILE:
 					// still worth reporting, since a failure here means the Gerbicz checkproduct written to
 					// the savefile is not the one the residue expects, and the mismatch would only surface
 					// as a spurious G-check failure after the next resume:
-					if(ierr == ERR_INTERRUPT && !first_sub) {
+					// Not once the run's last checkproduct update has been made (gchk_final): that update already returned b[] to
+					// pure-integer form, so this interrupt in the final partial subinterval would undo it a second time:
+					if(ierr == ERR_INTERRUPT && !first_sub && !gchk_final) {
 						int ierr_undo = func_mod_square(b, (int*)arrtmp, n, i,i+1, 8ull, p, scrnFlag, &tdif2, FALSE, 0x0);
 						if(ierr_undo) {
 							snprintf(cbuf,sizeof(cbuf),"WARNING: b[]-undo prior to the interrupt checkpoint returned error code[%u] = %s. The Gerbicz checkproduct in the savefile may be inconsistent with the residue; if the next resume reports a Gerbicz-check failure, restart from an earlier savefile.\n",ierr_undo,returnMlucasErrCode(ierr_undo));
@@ -4532,7 +4534,9 @@ struct testFerm{
 	struct res_triplet	res_t[3];	/* 100,1000 and 10000-iteration SH-residue triplets */
 };
 
-/* Array of 100-iteration reference values for Fermat self-tests. Only allow Fidx >= 14: */
+/* Array of 100-iteration reference values for Fermat self-tests. Only allow Fidx >= 14. A Fermat residue depends only
+on Fidx and the iteration count, not on the FFT length, so a run of F_m at any FFT length is checked against F_m's row
+here; the row's fftLength is just the default length that a self-test of F_m uses: */
 #define FermArrayIdxOffset		14	/* Amount to subtract from m to get the prestored residues for F_m */
 #define numFerm		20
 struct testFerm FermVec[numFerm+1] =
@@ -5107,11 +5111,17 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 	// self-test, so their residues were never verified at all (see #98/#123). If the user-specified
 	// exponent/index and FFT length match a reference-table entry, redirect the self-test to that entry so
 	// the residues are actually verified against the tabulated values.
+	// A Fermat residue does not depend on the FFT length, so for Fermat numbers matching the index is enough:
+	// copy that entry's reference residues into the user slot, which keeps the user's FFT length. The table
+	// only has Pepin-test residues for 100, 1000 and 10000 iterations, so any other -iters count (with no -iters,
+	// the default set below, before the timing-test loop) and any other test type are left unchecked:
 	if(selfTest && userSetExponent) {
 		if(modType == MODULUS_TYPE_FERMAT) {
+			j = iters ? iters : (NTHREADS > 4 ? 1000 : 100);	// Same default as at the top of the timing-test loop
 			for(i = 0; i < numFerm; i++) {
-				if(FermVec[i].Fidx == FermVec[numFerm].Fidx && FermVec[i].fftLength == FermVec[numFerm].fftLength) {
-					start = i; finish = i+1; userSetExponent = 0; break;
+				if(FermVec[i].Fidx == FermVec[numFerm].Fidx && testType == TEST_TYPE_PRIMALITY && (j == 100 || j == 1000 || j == 10000)) {
+					memcpy(FermVec[numFerm].res_t, FermVec[i].res_t, sizeof(FermVec[i].res_t));
+					userSetExponent = 0; break;
 				}
 			}
 		} else {
@@ -7616,17 +7626,22 @@ int jacobi_check(uint64 p, const uint64 *res, uint32 nlimb, uint32 sub, double *
 	mpz_t gmp_a, gmp_n;
 	int jsym;
 	double clock1, clock2;
-	size_t nbytes;
+	size_t nbits;
 	ASSERT(res != 0x0, "Null residue pointer input to jacobi_check()!");
 	ASSERT(MODULUS_TYPE == MODULUS_TYPE_MERSENNE || MODULUS_TYPE == MODULUS_TYPE_FERMAT, "jacobi_check(): unsupported modulus type!");
 	ASSERT(nlimb == 0 || nlimb >= (uint32)((p+63+(MODULUS_TYPE == MODULUS_TYPE_FERMAT))>>6), "jacobi_check(): nlimb too small for the exponent!");
-	nbytes = (size_t)((p + (MODULUS_TYPE == MODULUS_TYPE_FERMAT) + 7)>>3);	// Fermat-mod residue may need the extra bit
+	nbits = (size_t)(p + (MODULUS_TYPE == MODULUS_TYPE_FERMAT));	// Fermat-mod residue may need the extra bit
 	clock1 = getRealTime();
 	mpz_init(gmp_a); mpz_init(gmp_n);
 	if(nlimb == 0)	// nlimb == 0: res[0] is a small scalar, e.g. the p-1 base 3 when computing J(3|N)
 		mpz_set_ui(gmp_a, (unsigned long)res[0]);
-	else
-		mpz_import(gmp_a, nbytes, -1, 1, 0, 0, res);	// least-significant byte first, host byte order within each byte
+	else {
+		// res[] holds native 64-bit limbs, least-significant first (on big-endian hosts the restart reader and
+		// convert_res_FP_bytewise() byte-swap their byte streams into this form), so import it limb by limb in host
+		// byte order. Then keep the bits up to the end of the byte that holds bit nbits-1, as a byte-by-byte import would:
+		mpz_import(gmp_a, (nbits+63)>>6, -1, sizeof(uint64), 0, 0, res);
+		mpz_tdiv_r_2exp(gmp_a, gmp_a, (nbits+7) & ~(size_t)7);
+	}
 	mpz_ui_pow_ui(gmp_n, 2ul, (unsigned long)p);
 	if(MODULUS_TYPE == MODULUS_TYPE_MERSENNE)
 		mpz_sub_ui(gmp_n, gmp_n, 1ul);
