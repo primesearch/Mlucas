@@ -1604,8 +1604,8 @@ with the default #threads = 1 and affinity set to logical core 0, unless user ov
 	    when an epoch starts from a loaded residue rather than from 3, so it is kept as an array (u0[]).
 
 	Savefiles: the check-product is appended after the error counts (not inserted in the PRP slot, which older
-	readers parse positionally), preceded by an 8-byte epoch-start field; a p-1 savefile without it starts a new
-	epoch from the residue it holds. Stage 2 has no Gerbicz check; DO_GCHECK is cleared before it starts.
+	readers parse positionally), preceded by an 8-byte field holding the block length L it was built with; a p-1
+	savefile without it, or with a product built with another L, starts a new epoch from the residue it holds. Stage 2 has no Gerbicz check; DO_GCHECK is cleared before it starts.
 
 	Why not Jacobi here: squaring maps every value into the quadratic residues, so J(x_{k+1}) = J(3)^b whatever x_k
 	was - a residue corrupted at iteration k carries exactly the expected symbol from k+1 on. The stage 1 Jacobi
@@ -6276,10 +6276,13 @@ Thus if we use a negative-power algo, to recover 2^p (mod q = 2^k.qodd):
 		nerr += i << (8*j);
 	}
 	nerr_jacobi = MAX(nerr,nerr_jacobi);
-	/* v21: p-1 stage 1 Gerbicz check-product, appended after everything older readers know about: an 8-byte epoch-start
-	field (0 = the epoch runs from the stage 1 seed, the only form written) and the product residue with its checksum
-	triplet. EOF at the first byte, with the length confirming a complete v21 file, means "no product" and the caller
-	starts a new check epoch from the residue: */
+	/* v21: p-1 stage 1 Gerbicz check-product, appended after everything older readers know about: an 8-byte field and
+	the product residue with its checksum triplet. The product's epoch always runs from the stage 1 seed; the field holds
+	the Gerbicz block length L the product was built with (0 in files from before L was recorded). The check identity
+	holds only for the L that built the product, and a restart can pick another one - the automatic choice follows the
+	mlucas.cfg timing, and GerbiczCheckInterval can be edited - so a product built with a different L is not used: the
+	caller then starts a new epoch, as for a file without one. EOF at the first byte, with the length confirming a
+	complete v21 file, means "no product": */
 	if(DO_GCHECK && TEST_TYPE == TEST_TYPE_PM1 && arr2 != 0x0) {
 		uint64 epoch = 0ull;
 		for(j = 0; j < 8; j++) {
@@ -6295,8 +6298,8 @@ Thus if we use a negative-power algo, to recover 2^p (mod q = 2^k.qodd):
 			}
 			epoch += (uint64)i << (8*j);
 		}
-		if(epoch != 0ull) {
-			sprintf(cbuf, "%s: savefile %s carries a check-product with epoch start %" PRIu64 " - unsupported, starting a new epoch.\n",func,fname,epoch);
+		if(epoch != 0ull && epoch != (uint64)ITERS_BETWEEN_GCHECK_UPDATES) {
+			sprintf(cbuf, "%s: savefile %s carries a check-product built with Gerbicz block length %" PRIu64 ", but this run uses %d - not using it; starting a new check epoch.\n",func,fname,epoch,ITERS_BETWEEN_GCHECK_UPDATES);
 			mlucas_fprint(cbuf,1);
 			goto SAVEFILE_READ_DONE;
 		}
@@ -6395,10 +6398,10 @@ void write_ppm1_savefiles(const char *fname, uint64 p, int n, FILE *fp, uint64 i
 	if(!i) goto SAVEFILE_WRITE_ERR;
 	/* v21: p-1 stage 1 Gerbicz check-product, appended so that older readers (which stop after the error counts) are
 	unaffected - the PRP layout's mid-file slot would be mis-parsed by them. Written only for an epoch that runs from the
-	stage 1 seed (the 8-byte field says so with a 0); an epoch started from a loaded residue writes no product and the
-	next restart simply begins another: */
+	stage 1 seed; an epoch started from a loaded residue writes no product and the next restart simply begins another. The
+	8-byte field records the block length L the product was built with, which the reader checks against its own: */
 	if(DO_GCHECK && TEST_TYPE == TEST_TYPE_PM1 && PM1_GCHECK_EPOCH_START == 0 && arr2 != 0x0) {
-		if(!write_savefile_field(fp,0ull,8)) goto SAVEFILE_WRITE_ERR;
+		if(!write_savefile_field(fp,(uint64)ITERS_BETWEEN_GCHECK_UPDATES,8)) goto SAVEFILE_WRITE_ERR;
 		write_ppm1_residue(nbytes, fp, arr2, i1,i2,i3);
 	}
 	return;

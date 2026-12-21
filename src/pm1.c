@@ -2577,7 +2577,7 @@ MME = 0;
 				uint32 nb = m*num_b, per = (JACOBI_CHECK_HOURS == 0.0) ? nb : (nb + 15)/16, lo = s2chk_round*per, hi = MIN(nb, lo+per);
 				for(i = lo; i < (int)hi; i++) {
 					if(pm1_s2_checksum((uint64 *)buf[i], nbytes>>3) != bufsum[i]) {
-						snprintf(cbuf,sizeof(cbuf), "ERROR: %s stage 2 table entry %u of %u fails its checksum at q = %" PRIu64 " - the precomputed A^(b^2) buffers have been corrupted in memory. Aborting; the .s2 checkpoint is intact and a restart rebuilds the tables.\n",PSTRING,i,nb,q+bigstep);
+						snprintf(cbuf,sizeof(cbuf), "ERROR: %s stage 2 table entry %u of %u fails its checksum at q = %" PRIu64 " - the precomputed A^(b^2) buffers have been corrupted in memory. Aborting. A restart rebuilds the tables, but each entry is verified only every few checkpoints, so the saved stage 2 checkpoint %s may already include terms computed with the corrupted entry, and resuming from it keeps them: to be safe, delete it, so stage 2 restarts from its beginning (the stage 1 result is unaffected).\n",PSTRING,i,nb,q+bigstep,savefile);
 						mlucas_fprint(cbuf,pm1_standlone+1); ASSERT(0,cbuf);
 					}
 				}
@@ -2605,7 +2605,7 @@ MME = 0;
 					mism = (memcmp(s2chk + jp, mult[0] + jp, sizeof(double)) != 0);
 				}
 				if(ierr || mism) {
-					snprintf(cbuf,sizeof(cbuf), "ERROR: %s stage 2 ladder check FAILED at q = %" PRIu64 " (k = %u): A^((kD)^2) recomputed from the stage 1 residue differs from the running value - every term since the last passing check is suspect. Aborting; the .s2 checkpoint is intact and a restart rebuilds the ladder.\n",PSTRING,q+bigstep,k);
+					snprintf(cbuf,sizeof(cbuf), "ERROR: %s stage 2 ladder check FAILED at q = %" PRIu64 " (k = %u): A^((kD)^2) recomputed from the stage 1 residue differs from the running value - every term since the last passing check is suspect. Aborting. The saved stage 2 checkpoint %s may already include some of those terms, since checkpoints are written more often than this check runs, and resuming from it keeps them: to be safe, delete it, so stage 2 restarts from its beginning (the stage 1 result is unaffected).\n",PSTRING,q+bigstep,k,savefile);
 					mlucas_fprint(cbuf,pm1_standlone+1); ASSERT(0,cbuf);
 				}
 				snprintf(cbuf,sizeof(cbuf), "Stage 2 ladder check passed at q = %" PRIu64 " (k = %u, %.1f sec).\n",q+bigstep,k,s2chk_tdur);
