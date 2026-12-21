@@ -4216,9 +4216,14 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 		else if(STREQ(stFlag, "-maxalloc"))	// maxalloc arg is max %-of-available-mem to use
 		{
 			ASSERT(nbufSet == FALSE, "Only one of -maxalloc and -pm1_s2_buf flags may be used!");
-			darg = parse_double_arg(stFlag, next_arg_value(argv, &nargs, stFlag));	// Not an integer: e.g. an install script passes 90/#workers
-			// Must be > 0:
-			ASSERT((darg > 0), "maxalloc (%%-of-available-mem to use) argument must be > 0 ... halting.");
+			const char *arg = next_arg_value(argv, &nargs, stFlag);
+			darg = parse_double_arg(stFlag, arg);	// Not an integer: e.g. an install script passes 90/#workers
+			// A percentage of available RAM, stored (truncated) in the uint32 MAX_RAM_USE: anything above 100 makes no sense,
+			// and converting a double outside the uint32 range to one is undefined behavior:
+			if(!(darg > 0 && darg <= 100)) {
+				fprintf(stderr,"ERROR: -maxalloc argument = %s: must be a percentage of available RAM, > 0 and <= 100\n",arg);
+				exit(EXIT_FAILURE);
+			}
 			// Max-%-of-RAM-to-use currently stored in MAX_RAM_USE ... later will multiply by (available system RAM in MB):
 			MAX_RAM_USE = darg;
 			maxAllocSet = TRUE;
@@ -4228,11 +4233,13 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 		else if(STREQ(stFlag, "-pm1_s2_nbuf"))	// pm1_s2_nbuf arg is max %-of-available-mem to use
 		{
 			ASSERT(maxAllocSet == FALSE, "Only one of -maxalloc and -pm1_s2_buf flags may be used!");
-			darg = parse_double_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
-			// Must be > 0:
-			ASSERT((darg > 0), "pm1_s2_nbuf argument must be integer ... halting.");
-			// Max-%-of-RAM-to-use currently stored in MAX_RAM_USE ... later will convert to floating-fraction and multiply by (available system RAM in MB):
-			PM1_S2_NBUF = darg;
+			// A buffer count, so read it as an integer: as a double, 24.5 was silently truncated to 24, and a value
+			// outside the uint32 range made the conversion to PM1_S2_NBUF undefined:
+			PM1_S2_NBUF = parse_uint32_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
+			if(PM1_S2_NBUF == 0) {
+				fprintf(stderr,"ERROR: -pm1_s2_nbuf argument must be > 0\n");
+				exit(EXIT_FAILURE);
+			}
 			nbufSet = TRUE;
 			printf("INFO: User specified -pm1_s2_nbuf = %u.\n",PM1_S2_NBUF);
 		}
@@ -4282,7 +4289,13 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 		set is supported and if so, set radset to the corresponding table-index numeric value: */
 		else if(STREQ(stFlag, "-radset"))
 		{
-			snprintf(stFlag, sizeof(stFlag), "%s", next_arg_value(argv, &nargs, stFlag));
+			// snprintf() would silently cut an over-long argument to fit stFlag, and the kept prefix can still parse:
+			const char *arg = next_arg_value(argv, &nargs, stFlag);
+			if(strlen(arg) >= sizeof(stFlag)) {
+				fprintf(stderr,"ERROR: -radset argument is longer than the %u characters supported\n",(uint32)sizeof(stFlag)-1);
+				exit(EXIT_FAILURE);
+			}
+			snprintf(stFlag, sizeof(stFlag), "%s", arg);
 
 			// Check if it's a comma-separated actual set of complex-FFT radices:
 			char_addr = stFlag;
