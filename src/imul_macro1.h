@@ -7241,14 +7241,14 @@ q = 66 bits, 1.7e-1 at 70 bits, 1.3e-2 at 74 bits, falling to zero only above ~8
 known Mersenne factors in fac_test_dat{64,96,128}.h through twopmodq192_q4 recognises only 284 of
 1742 of them with the approximation, vs 1742 of 1742 with the exact macro.
 
-Small q really do reach here: factor.c's P3WORD arm has no runtime bit-length narrowing (the
-narrowing is commented out at factor.c:3667-3671), so 60-bit candidates go through the 192-bit
+Small q really do reach here: factor.c's P3WORD arms have no runtime bit-length narrowing (the
+TRYQ = 8 arm's switch to twopmodq160_q8 is commented out), so 60-bit candidates go through the 192-bit
 modpow. And the precondition the comment above names - "should only ever be used with spot-checking
 enabled" - cannot be met: factor.c's SPOT_CHECK is hardwired to 0 and both its use sites guard
-nothing but a printf. (The one thing that keeps this latent today is that MULH192_q4/_q8 sit behind
-#if PIPELINE_MUL192 in twopmodq192.c, and makemake.sh passes -DP3WORD only to factor.c, so
-PIPELINE_MUL192 is 0 there and the exact MULH192 gets used. Anyone building with
--DPIPELINE_MUL192=1 - which factor.h:48 documents as the P3WORD default - gets the bug.)
+nothing but a printf. (MULH192_q4/_q8 sit behind #if PIPELINE_MUL192 in twopmodq192.c, and factor.h
+turns PIPELINE_MUL192 on for P3WORD builds. makemake.sh passes -DP3WORD to every Mfactor source file,
+so a stock 3-word Mfactor takes this path on every platform where the approximation was the
+MULH192_FAST in use, i.e. all but x86_64 with gcc or clang.)
 
 Cost of exactness, measured with callgrind over the above known-factor workload: +9.3% instructions
 on the generic C compiled for x86_64, +5.5% on a real 32-bit x86 build; wall clock within noise.
