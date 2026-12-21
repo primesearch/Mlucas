@@ -6757,7 +6757,7 @@ uint32 gcd(uint32 stage, uint64 p, uint64 *vec1, uint64 *vec2, uint32 nlimb, cha
 	mpz_t gmp_arr1, gmp_arr2, gmp_one, gmp_d, gmp_r, gmp_q;
 	mp_bitcnt_t gmp_exp;
 	size_t gmp_size, sz1,sz2;
-	uint32 i, retval = 0;
+	uint32 i, retval = 0, gcd_is_modulus = FALSE;
 	double tdiff = 0.0, clock1, clock2;
 	clock1 = getRealTime();
 	ASSERT(vec1 != 0x0, "Null-pointer vec1 input to GCD()!");
@@ -6800,6 +6800,14 @@ uint32 gcd(uint32 stage, uint64 p, uint64 *vec1, uint64 *vec2, uint32 nlimb, cha
 	gmp_size = mpz_sizeinbase(gmp_arr1,2);
 	if(gmp_size < 2)
 		goto gcd_return;	// GCD = 0 or 1
+	// A GCD equal to the modulus itself, with no known factor to divide out of it, means every prime factor turned up at
+	// once - e.g. a stage 1 residue of exactly 1, so that residue - 1 = 0. That is no proper factor, so don't report the
+	// modulus as one (nor, for a large one, trip the digit-count check below). If known factors did divide it, what is
+	// left is a genuine new factor, and is reported as usual:
+	if(p && !mpz_cmp(gmp_arr1, gmp_arr2)) {
+		gcd_is_modulus = TRUE;
+		goto gcd_return;
+	}
 	// Now the base-10 digit count:
 	gmp_size = mpz_sizeinbase(gmp_arr1,10);
 	// Anything >= 900 digits (~90% the value of our STR_MAX_LEN dimensioning of I/O strings) treated as suspect:
@@ -6820,7 +6828,10 @@ gcd_return:
 		gmp_snprintf(cbuf,sizeof(cbuf),"Found %u-digit factor in Stage %u: %s\n",gmp_size,stage,gcd_str);
 	} else {	// Caller can use either return value or empty gcd_str as proxy for "no factor found"
 		gcd_str[0] = '\0';
-		gmp_snprintf(cbuf,sizeof(cbuf),"Stage %u: No factor found.\n",stage);
+		if(gcd_is_modulus)
+			snprintf(cbuf,sizeof(cbuf),"Stage %u: GCD is the modulus itself, i.e. all its prime factors were found at once: no proper factor.\n",stage);
+		else
+			gmp_snprintf(cbuf,sizeof(cbuf),"Stage %u: No factor found.\n",stage);
 	}
 	mlucas_fprint(cbuf,1);
 	clock2 = getRealTime(); tdiff = clock2 - clock1;
