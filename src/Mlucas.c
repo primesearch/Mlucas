@@ -2487,6 +2487,17 @@ READ_RESTART_FILE:
 		if(INTERACT && (ierr == ERR_INTERRUPT))
 			exit(0);
 
+		/* v21: An interrupt after the run's last checkproduct update (gchk_final) but before the final Gerbicz check, which
+		the interrupt skips. A savefile written now would hold an iteration count past that update, and a run resumed from
+		it makes no further update and so never does the final check: it could report a result no check has covered. So
+		exit without one. The last checkpoint, at this interval's start, precedes the final update, so resuming from it
+		redoes the update and then the check: */
+		if(!INTERACT && gchk_final && (ierr == ERR_INTERRUPT || !MLUCAS_KEEP_RUNNING)) {
+			snprintf(cbuf,sizeof(cbuf),"Received quit signal (%d) after the last Gerbicz checkproduct update (iteration %u) but before the final Gerbicz check: exiting without writing a savefile. The run will resume from its last checkpoint, at iteration %u, and redo the final check.\n",(int)MLUCAS_INTERRUPT_SIGNO,gchk_iter,ilo);
+			mlucas_fprint(cbuf,1);
+			exit(0);
+		}
+
 		// In non-interactive (production-run) mode, write a consistent savefile and exit gracefully on signal.
 		// This block runs on the main thread at a safe point: the inner mod-squaring loop exited cleanly
 		// *between* squarings (it polls MLUCAS_KEEP_RUNNING every iteration), so the residue just converted
