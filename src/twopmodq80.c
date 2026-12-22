@@ -1799,7 +1799,7 @@ if(~pshift != p+78) {
 			"movslq	%[__j],%%rcx		\n\t"\
 			"shrq	%%cl,%%rax		\n\t"\
 			"andq	$0x1,%%rax		\n\t"\
-		"je twopmodq78_3wdq2_gcc64	\n\t"/* Sep 2016: with FAC_DEBUG enabled, gcc/clang both gave "error: invalid symbol redefinition" errors w.r.to this label - had to turn off optimization. */\
+		"je twopmodq78_3wdq2_gcc64_%=	\n\t"/* %= makes the label unique per emitted copy of this asm: a plain name is defined twice when the compiler duplicates the block (LTO, cloning, unrolling - and with FAC_DEBUG, Sep 2016) */\
 			"movq	%[__fx0],%%rax		\n\t"\
 			"addpd	%%xmm2,%%xmm2		\n\t"/* top 52 bits */\
 			"addpd	%%xmm1,%%xmm1		\n\t"/* low 26 bits */\
@@ -1811,7 +1811,7 @@ if(~pshift != p+78) {
 			"andpd	0x10(%%rax),%%xmm3	\n\t"/* qlo26 & bitmask */\
 			"subpd	%%xmm0,%%xmm2		\n\t"/* x % q, top 52 bits */\
 			"subpd	%%xmm3,%%xmm1		\n\t"/* x % q, low 26 bits */\
-		"twopmodq78_3wdq2_gcc64:	\n\t"\
+		"twopmodq78_3wdq2_gcc64_%=:	\n\t"\
 		/* } */\
 			"/* Normalize the result: */\n\t"\
 			"movaps	     (%%rbx),%%xmm3	\n\t"/* two26i */\
