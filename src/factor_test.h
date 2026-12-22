@@ -847,7 +847,7 @@ ASSERT(0 == mi64_div_by_scalar64(p, 458072843161ull, i, p), "M7331/458072843161 
 		}
 	/* this is currently sse2/msvc only :
 		p192.d0 = p64; p192.d1 = p192.d2 = 0;
-		x256 = twopmodq200_8WORD_DOUBLE((uint64*)&p192, k);	res64 = !x256.d3 && (uint64)CMPEQ192(x256, ONE192);
+		x256 = twopmodq200_8WORD_DOUBLE(p192.w, k);	res64 = !x256.d3 && (uint64)CMPEQ192(x256, ONE192);
 		if(res64 != 1)
 		{
 			fprintf(stderr,"ERROR: twopmodq200_8WORD_DOUBLE(%" PRIu64 ", k = %" PRIu64 ") returns non-unity result %u\n",p64,k, (uint32)res64);
@@ -1580,7 +1580,7 @@ if((q128.d1 >> 14) == 0) {
 				fprintf(stderr,"ERROR: twopmodq128_96_q8(%" PRIu64 ", k = %" PRIu64 " x 8 ) failed to find factor, res = %#2X.\n",p64,k, (uint32)res64);
 				ASSERT(0,"0");
 			}
-			res64 = twopmodq128_q8((uint64 *)&p128,k,k,k,k,k,k,k,k);
+			res64 = twopmodq128_q8(p128.w,k,k,k,k,k,k,k,k);
 			if(res64 != 255)
 			{
 				fprintf(stderr,"ERROR: twopmodq128_q8( %s, %s x 8 ) failed to find factor, res = %#1X.\n",
@@ -1850,7 +1850,7 @@ if((q128.d1 >> 14) == 0) {
 				ASSERT(0,"0");
 			}
 		#elif(TRYQ == 8)
-			res64 = twopmodq128_q8((uint64 *)&p128,k,k,k,k,k,k,k,k);
+			res64 = twopmodq128_q8(p128.w,k,k,k,k,k,k,k,k);
 			if(res64 != 255)
 			{
 				fprintf(stderr,"ERROR: twopmodq128_q8( %s, %s x 8 ) failed to find factor, res = %#2X.\n",
@@ -1906,7 +1906,7 @@ if((q128.d1 >> 14) == 0) {
 			ASSERT(0,"0");
 		}
 
-		res64 = twopmodq128x2B((uint64*)&p128, q128);
+		res64 = twopmodq128x2B(p128.w, q128);
 		if(res64 != 1)
 		{
 			fprintf(stderr,"ERROR63x64[%u][%u]: twopmodq128x2(%u*%u, %s*%s ) returns non-unity result %u\n",
@@ -1959,7 +1959,7 @@ if((q128.d1 >> 14) == 0) {
 			ASSERT(0,"0");
 		}
 
-		res64 = twopmodq128x2B((uint64*)&p128, q128);
+		res64 = twopmodq128x2B(p128.w, q128);
 		if(res64 != 1)
 		{
 			fprintf(stderr,"ERROR64x64[%u][%u]: twopmodq128x2(%u*%u, %s*%s ) returns non-unity result %u\n",
@@ -2025,7 +2025,7 @@ if((q128.d1 >> 14) == 0) {
 			ASSERT(0,"0");
 		}
 
-		res64 = twopmodq128x2B((uint64*)&p128, q128);
+		res64 = twopmodq128x2B(p128.w, q128);
 		if(res64 != 1)
 		{
 			fprintf(stderr,"ERROR63x65[%u][%u]: twopmodq128x2(%u*%u, %s*%s ) returns non-unity result %u\n",
@@ -2100,7 +2100,7 @@ if((q128.d1 >> 14) == 0) {
 		q192.d2 = 0;	q192.d1 = (uint64)fac96[i].d1;	q192.d0 = fac96[i].d0;
 
 		// Compute k = (q-1)/2p, while verifying that q%2p = 1:
-		mi64_div((uint64*)&q192, (uint64*)&two_p192, 3,3, (uint64*)&x192, (uint64*)&res192);	// x192 contains k
+		mi64_div(q192.w, two_p192.w, 3,3, x192.w, res192.w);	// x192 contains k
 		if(!CMPEQ192(res192, ONE192))
 		{
 			fprintf(stderr,"ERROR : (p, q) = ( %s, %s ) : q mod (2p) = %s != 1!\n",
@@ -2126,7 +2126,7 @@ if((q128.d1 >> 14) == 0) {
 			continue;
 
 	#if(TRYQ == 4)
-		res64 = twopmodq192_q4((uint64*)&p192,x192.d0,x192.d0,x192.d0,x192.d0);
+		res64 = twopmodq192_q4(p192.w,x192.d0,x192.d0,x192.d0,x192.d0);
 		if(res64 != 15)
 		{
 			fprintf(stderr,"ERROR: twopmodq192_q4( %s, %s x 4 ) failed to find factor, res = %#1X.\n",
@@ -2135,7 +2135,7 @@ if((q128.d1 >> 14) == 0) {
 			ASSERT(0,"0");
 		}
 	#elif(TRYQ == 8)
-		res64 = twopmodq192_q8((uint64*)&p192,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0);
+		res64 = twopmodq192_q8(p192.w,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0);
 		if(res64 != 255)
 		{
 			fprintf(stderr,"ERROR: twopmodq192_q8( %s, %s x 8 ) failed to find factor, res = %#2X.\n",
@@ -2209,7 +2209,7 @@ if((q128.d1 >> 14) == 0) {
 			ASSERT(0,"0");
 		}
 */
-		res64 = twopmodq192_q8((uint64*)&p192,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0);
+		res64 = twopmodq192_q8(p192.w,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0);
 		if(res64 != 255)
 		{
 			fprintf(stderr,"ERROR: twopmodq192_q8( %s, %s x 8 ) failed to find factor, res = %#2X.\n",
@@ -2309,7 +2309,7 @@ if((q128.d1 >> 14) == 0) {
 				ASSERT(0,"0");
 			}
 		*/
-			res64 = twopmodq192_q8((uint64*)&p192,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0);
+			res64 = twopmodq192_q8(p192.w,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0);
 			if(res64 != 255)
 			{
 				fprintf(stderr,"ERROR: twopmodq192_q8( %s, %s x 8 ) failed to find factor, res = %#2X.\n",
@@ -2372,7 +2372,7 @@ if((q128.d1 >> 14) == 0) {
 	/* this is currently sse2/msvc only :
 		// Floating-double-based impl. allows q up to 200 bits:
 		if(x192.d1 == 0 && x192.d2 == 0) {
-			x256 = twopmodq200_8WORD_DOUBLE((uint64*)&p192, x192.d0);	res64 = !x256.d3 && (uint64)CMPEQ192(x256, ONE192);
+			x256 = twopmodq200_8WORD_DOUBLE(p192.w, x192.d0);	res64 = !x256.d3 && (uint64)CMPEQ192(x256, ONE192);
 			if(res64 != 1)
 			{
 				fprintf(stderr,"ERROR: twopmodq200( %s, %s ) returns non-unity result %" PRIu64 "\n",
@@ -2425,7 +2425,7 @@ if((q128.d1 >> 14) == 0) {
 	#elif(TRYQ == 8)
 		if(x192.d2 == 0 && x192.d1 == 0)	// k must be 64-bit for these
 		{
-			res64 = twopmodq192_q8((uint64*)&p192,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0);
+			res64 = twopmodq192_q8(p192.w,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0,x192.d0);
 			if(res64 != 255)
 			{
 				fprintf(stderr,"ERROR: twopmodq192_q8( %s, %s x 8 ) failed to find factor, res = %#2X.\n",
