@@ -83,8 +83,36 @@ jobs:
             (cd obj${mode:+_$mode}; make clean)
             for word in '' {{1..4},n}word; do
                 echo -e "\nMfactor $word\n"
-                bash -e -o pipefail -- makemake.sh mfac $word $mode
-                (cd obj_mfac${word:+_$word}${mode:+_$mode}; make clean)
+                case $word in
+                    '' | 1word)
+                        TRYQS=( 1 4 8 )
+                        case $mode in
+                            NOSIMD) TRYQS+=( -1 -2 -4 ) ;;
+                            SSE2) TRYQS+=( -1 -2 -4 -8 ) ;;
+                            AVX | AVX2) TRYQS+=( -1 -2 -4 -8 -16 ) ;;
+                            AVX512*) TRYQS+=( -1 -2 -4 -8 -16 -32 -64 ) ;;
+                        esac
+                        ;;
+                    [23]word) TRYQS=( 1 4 8 ) ;;
+                    [4n]word) TRYQS=( 1 ) ;;
+                esac
+                for tryq in "${TRYQS[@]}"; do
+                    dir=obj_mfac${word:+_$word}_tryq${tryq}${mode:+_$mode}
+                    flags=
+                    if [[ $tryq -lt 0 ]]; then
+                        flags=-DUSE_FLOAT
+                        tryq=$((-tryq))
+                    fi
+                    sed -i "s/^TRYQ=.*/TRYQ=${tryq:+-DTRYQ=$tryq}/" makemake.sh
+                    CPPFLAGS="$CPPFLAGS $flags" bash -e -o pipefail -- makemake.sh mfac $word $mode
+                    mv obj_mfac${word:+_$word}${mode:+_$mode} "$dir"
+                    (cd "$dir"; make clean)
+                done
+                case $word in
+                    [4n]word) TRYQ=1 ;;
+                    *) TRYQ=4 ;;
+                esac
+                cp -r obj_mfac${word:+_$word}_tryq${TRYQ}${mode:+_$mode} obj_mfac${word:+_$word}${mode:+_$mode}
             done
         done
         cd obj
@@ -131,7 +159,7 @@ jobs:
             MODES+=( ASIMD )
         else
             MODES+=( SSE2 AVX AVX2 )
-            if grep -iq 'avx512' /proc/cpuinfo; then
+            if grep -iq 'avx512f' /proc/cpuinfo; then
                 MODES+=( AVX512 )
             fi
         fi
@@ -330,8 +358,36 @@ jobs:
             (cd obj${mode:+_$mode}; make clean)
             for word in '' {{1..4},n}word; do
                 echo -e "\nMfactor $word\n"
-                bash -e -o pipefail -- makemake.sh mfac $word $mode
-                (cd obj_mfac${word:+_$word}${mode:+_$mode}; make clean)
+                case $word in
+                    '' | 1word)
+                        TRYQS=( 1 4 8 )
+                        case $mode in
+                            NOSIMD) TRYQS+=( -1 -2 -4 ) ;;
+                            SSE2) TRYQS+=( -1 -2 -4 -8 ) ;;
+                            AVX | AVX2) TRYQS+=( -1 -2 -4 -8 -16 ) ;;
+                            AVX512*) TRYQS+=( -1 -2 -4 -8 -16 -32 -64 ) ;;
+                        esac
+                        ;;
+                    [23]word) TRYQS=( 1 4 8 ) ;;
+                    [4n]word) TRYQS=( 1 ) ;;
+                esac
+                for tryq in "${TRYQS[@]}"; do
+                    dir=obj_mfac${word:+_$word}_tryq${tryq}${mode:+_$mode}
+                    flags=
+                    if [[ $tryq -lt 0 ]]; then
+                        flags=-DUSE_FLOAT
+                        tryq=$((-tryq))
+                    fi
+                    sed -i "s/^TRYQ=.*/TRYQ=${tryq:+-DTRYQ=$tryq}/" makemake.sh
+                    CPPFLAGS="$CPPFLAGS $flags" bash -e -o pipefail -- makemake.sh mfac $word $mode
+                    mv obj_mfac${word:+_$word}${mode:+_$mode} "$dir"
+                    (cd "$dir"; make clean)
+                done
+                case $word in
+                    [4n]word) TRYQ=1 ;;
+                    *) TRYQ=4 ;;
+                esac
+                cp -r obj_mfac${word:+_$word}_tryq${TRYQ}${mode:+_$mode} obj_mfac${word:+_$word}${mode:+_$mode}
             done
         done
     # The single-threaded build keeps only one core busy, but these tests are independent of each other,
@@ -370,7 +426,7 @@ jobs:
               MODES+=( ASIMD )
           else
               MODES+=( SSE2 AVX AVX2 )
-              if grep -iq 'avx512' /proc/cpuinfo; then
+              if grep -iq 'avx512f' /proc/cpuinfo; then
                   MODES+=( AVX512 )
               fi
           fi
@@ -537,7 +593,7 @@ jobs:
             MODES+=( ASIMD )
         else
             MODES+=( SSE2 AVX AVX2 )
-            if grep -iq 'avx512' /proc/cpuinfo && [[ -d ../obj_AVX512 ]]; then
+            if grep -iq 'avx512f' /proc/cpuinfo && [[ -d ../obj_AVX512 ]]; then
                 MODES+=( AVX512 )
             fi
         fi
