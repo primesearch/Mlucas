@@ -3579,7 +3579,7 @@ MFACTOR_HELP:
 
 						   #else
 
-							ASSERT(0ull == mi64_mul_scalar(two_p,k,(uint64*)&q192,lenQ), "2.k.p overflows!");
+							ASSERT(0ull == mi64_mul_scalar(two_p,k,q192.w,lenQ), "2.k.p overflows!");
 							q192.d0 += 1;	// No need to check for carry since 2.k.p even
 							p192.d0 = p[0]; p192.d1 = p[1]; p192.d2 = p[2];
 							t192 = twopmodq192(p192,q192);
