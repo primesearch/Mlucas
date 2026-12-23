@@ -1870,8 +1870,8 @@ start_index = 2;	// debug - just one loop exec
 			"movslq	%[__start_index], %%rcx		\n\t"\
 			"subq $2,%%rcx						\n\t"\
 			"test %%rcx, %%rcx					\n\t"\
-			"jl Loop8End		\n\t"/* Skip if n < 0 */\
-		"Loop8Beg:								\n\t"\
+			"jl Loop8End%=	\n\t"/* Skip if n < 0 */\
+		"Loop8Beg%=:								\n\t"\
 			"movq		%[__q0],%%rax			\n\t"/* Use q0-ptr as the base address throughout */\
 			"vmovaps	0x240(%%rax),%%ymm15	\n\t"/* Load permute-index register for use in vpermps */\
 		/* SQR_LOHI96_q8(x*, lo*, hi*): */\
@@ -1994,16 +1994,16 @@ start_index = 2;	// debug - just one loop exec
 			"movq	%[__pshift],%%rax		\n\t"\
 			"shrq	%%cl,%%rax				\n\t"\
 			"andq	$0x1,%%rax				\n\t"\
-		"je	twopmodq96_q8_pshiftjmp	\n\t"/* if((pshift >> j) & (uint64)1) { */\
+		"je	twopmodq96_q8_pshiftjmp%=\n\t"/* if((pshift >> j) & (uint64)1) { */\
 			"\n\t"\
 		"\n\t"/* if h < l carryout of low 64 bits gives hi=2^32 = 0x100000000, need to zero upper 32 bits prior to double step: */\
 			"\n\t"/* [Mod-double outputs] */\
-		"twopmodq96_q8_pshiftjmp:	\n\t"/* } endif((pshift >> j) & (uint64)1) */\
+		"twopmodq96_q8_pshiftjmp%=:	\n\t"/* } endif((pshift >> j) & (uint64)1) */\
 			"\n\t"/* [Write outputs] */\
 			"subq	$1,%%rcx	\n\t"/* j-- */\
 			"cmpq	$0,%%rcx	\n\t"/* compare j vs 0 */\
-			"jge	Loop8Beg		\n\t"/* if (j >= 0), Loop */\
-		"Loop8End:				\n\t"\
+			"jge	Loop8Beg%=	\n\t"/* if (j >= 0), Loop */\
+		"Loop8End%=:				\n\t"\
 			:	/* outputs: none */\
 			: [__q0] "m" (q0)	/* All inputs from memory addresses here */\
 			 ,[__pshift] "m" (pshift)	\
