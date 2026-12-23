@@ -612,22 +612,18 @@ int main(int argc, char *argv[])
 	#define TRYQ	1
   #endif
 
+	/* USE_FLOAT is the builder's choice on every target, AVX-512 included. This used to define it for
+	every AVX-512 build, after factor.h's checks, which made the integer routines unbuildable there
+	and, for P3WORD at TRYQ = 1, called twopmodq200_8WORD_qmmp(), which has never been written.
+	  TRYQ = 16 and above are the floating-double q16/q32/q64 routines (factor.h requires USE_FLOAT for
+	them). TRYQ = 8 has portable C routines for every word size with a batch arm, so it is not limited
+	to SSE2 or x86_64 asm builds: non-x86 targets, whose Mfactor builds are NOSIMD, can use it too. */
   #ifdef USE_AVX512
-	/* The AVX-512 modpow routines are the 78-bit floating-double ones, which only one-word p uses.
-	Multiword p keeps its integer routines: factor.h rejects USE_FLOAT with P2WORD, P3WORD and P4WORD,
-	and defining it here, after that check, sent P3WORD at TRYQ = 1 to twopmodq200_8WORD_qmmp(),
-	which has never been written. */
-	#if !defined(USE_FLOAT) && defined(P1WORD)
-		#warning USE_AVX512 only meaningful USE_FLOAT also defined at compile time - setting this #define.
-		#define USE_FLOAT
-	#endif
 	#define MAX_TRYQ	64
   #elif defined(USE_AVX)
 	#define MAX_TRYQ	16
-  #elif defined(USE_SSE2) || defined(X64_ASM)
-	#define MAX_TRYQ	 8
   #else
-	#define MAX_TRYQ	 4
+	#define MAX_TRYQ	 8
   #endif
 
   #if (TRYQ > MAX_TRYQ) && !defined(USE_ARM_V8_SIMD)	// Ignore on ARMv8, since no TF support there anyway
