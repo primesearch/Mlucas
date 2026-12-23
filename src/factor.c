@@ -613,7 +613,11 @@ int main(int argc, char *argv[])
   #endif
 
   #ifdef USE_AVX512
-	#ifndef USE_FLOAT
+	/* The AVX-512 modpow routines are the 78-bit floating-double ones, which only one-word p uses.
+	Multiword p keeps its integer routines: factor.h rejects USE_FLOAT with P2WORD, P3WORD and P4WORD,
+	and defining it here, after that check, sent P3WORD at TRYQ = 1 to twopmodq200_8WORD_qmmp(),
+	which has never been written. */
+	#if !defined(USE_FLOAT) && defined(P1WORD)
 		#warning USE_AVX512 only meaningful USE_FLOAT also defined at compile time - setting this #define.
 		#define USE_FLOAT
 	#endif

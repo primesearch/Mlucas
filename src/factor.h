@@ -110,43 +110,16 @@ PLEASE REFER TO FACTOR.C FOR A DESCRIPTION OF THE APPLICABLE #DEFINES
   #endif
 #endif
 
-/* FMADD-based modmul is implemented only for one-word p. For multiword p, quietly fall back to the
-standard (non-FMADD) modmul instead of erroring out, so multiword factoring builds succeed on
-FMA-capable targets (where USE_FMADD is auto-defined per-platform, e.g. every FMA-x86 Mfactor build).
-The '#ifdef USE_FMADD' block below only validates - it defines nothing the rest of the file needs -
-so undefining USE_FMADD here cleanly routes multiword builds down the standard modmul path.
-This has to happen *ahead* of the TRYQ default below rather than inside it: done after, the
-'#ifndef TRYQ -> 2' has already fired, and TRYQ = 2 then survives into a build with neither
-USE_FLOAT nor USE_FMADD defined, which the guard at the foot of this file rejects outright:
-  factor.h: #error TRYQ = 2 and TRYQ > 8 only allowed if USE_FLOAT is defined
-so 2word/3word/4word Mfactor still failed to build on AVX2 and AVX-512 - and on ARM, where
-USE_FMADD is likewise auto-defined - just at a later line than before this PR. */
-#ifdef USE_FMADD
-	#if defined(P2WORD) || defined(P3WORD) || defined(P4WORD)
-		#warning USE_FMADD is not implemented for multiword p; falling back to the standard (non-FMADD) modmul, so this build gets no FMADD speedup.
-		#undef USE_FMADD
-	#endif
-#endif
-
-#ifdef USE_FMADD
-	/* This will need to be made platform-dependent at some point: */
-  #ifndef TRYQ
-	#define TRYQ	2
-  #elif(TRYQ != 1 && TRYQ != 2 && TRYQ != 4)
-	#error USE_FMADD option requires TRYQ = 1, 2 or 4
-  #endif
-
-	#ifdef USE_FLOAT
-		#error USE_FLOAT may not be used together with USE_FMADD!
-	#endif
-
-	#ifdef USE_65BIT
-		#error USE_65BIT may not be used together with USE_FMADD!
-	#endif
-	#ifdef USE_95BIT
-		#error USE_65BIT may not be used together with USE_FMADD!
-	#endif
-#endif
+/* USE_FMADD places no constraint on the TF options here. platform.h defines it for every FMA-capable
+target - AVX2 and AVX-512, aarch64, IA64, POWER, PPC - but no FMA-based modpow exists for trial factoring:
+the twopmodq100_2WORD_DOUBLE[_q2,_q4] routines factor.c's USE_FMADD call sites name were never written,
+so factor.c and factor_test.h #undef USE_FMADD before any of them, and the only other TF uses (the FMA
+MULH variants in twopmodq80.h) are CUDA-only. This file used to apply FMADD-specific rules anyway -
+TRYQ limited to 1, 2 or 4, TRYQ defaulting to 2, USE_FLOAT rejected - and, since it is included ahead
+of factor.c's #undef and by every twopmodq*.c, those rules broke builds the implemented paths support:
+TRYQ = 8, and every USE_FLOAT build, on all of the targets above. So TRYQ and USE_FLOAT are checked
+below exactly as on a target without FMA. If FMA-based modpow routines are ever added, the rules they
+need belong with them. */
 
 // If using x86_64 inline-asm, use ASM-ized 96-bit modpow rather than 128-bit variants:
 #if !defined(USE_128x96) && (defined(CPU_IS_X86_64) && defined(COMPILER_TYPE_GCC) && (OS_BITS == 64))
@@ -198,7 +171,7 @@ USE_FMADD is likewise auto-defined - just at a later line than before this PR. *
 #if(TRYQ != 0 && TRYQ != 1 && TRYQ != 2 && TRYQ != 4 && TRYQ != 8 && TRYQ != 16 && TRYQ != 32 && TRYQ != 64)
 	#error	Illegal value of TRYQ
 #endif
-#if((TRYQ == 2 || TRYQ > 8) && !defined(USE_FLOAT) && !defined(USE_FMADD))
+#if((TRYQ == 2 || TRYQ > 8) && !defined(USE_FLOAT))
 	#error	TRYQ = 2 and TRYQ > 8 only allowed if USE_FLOAT is defined
 #endif
 
