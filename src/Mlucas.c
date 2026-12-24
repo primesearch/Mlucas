@@ -4110,10 +4110,8 @@ int 	main(int argc, char *argv[])
 	double	darg;
 	int		new_cfg = FALSE;
 	int		i,j, idum, nargs, scrnFlag, maxAllocSet = FALSE, nbufSet = FALSE;
-	int		start = -1, finish = -1, modType = 0, testType = 0, selfTest = 0, userSetExponent = 0, xNum = 0, xRow = 0;
-	/* v21: '-s c' coverage sweep - see the block which fills sweepVec[] below for the rationale. */
-	int		sweepMode = 0, nsweep = 0, nSelfTestFlag = 0;
-	uint32	sweepVec[64];
+	int		start = -1, finish = -1, modType = 0, testType = 0, selfTest = 0, userSetExponent = 0, xNum = 0;
+	int		nSelfTestFlag = 0;
 #ifdef MULTITHREAD
 	// Vars for mgmt of mutually exclusive arg sets; 'core' is specifically for hwloc-including builds:
 	int		nthread = 0, cpu = 0, core = 0;
@@ -4135,7 +4133,7 @@ int 	main(int argc, char *argv[])
 								/* mismatch vs. the reference tables, an inter-radix-set consensus */
 								/* break, or an identically-zero residue */
 	uint32 nfail_unusable = 0;	/* #FFT lengths for which too few radix sets were usable to write */
-								/* a .cfg entry, i.e. lengths the sweep claimed but did not test */
+								/* a .cfg entry, i.e. lengths the self-test claimed but did not test */
 	uint32 ncase_pass = 0;		/* #(FFT length, radix set) cases which ran and gave the right answer */
 	uint32 ncase_skip = 0;		/* #cases which did not run, or ran and gave the wrong answer */
 	uint32 nfft_done = 0;		/* #FFT lengths for which a .cfg entry was written */
@@ -4224,14 +4222,6 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 					start = 0; finish = numTeensy + numTiny + numSmall + numMedium + numLarge;
 					break;
 				}
-				/* v21: coverage sweep over the legal FFT lengths which have no row in the reference-
-				residue table above and which therefore no other -s tier can ever reach - see the
-				sweepVec[]-filling block further down for why this needs no new reference data. */
-				if(STREQ(stFlag, "c") || STREQ(stFlag, "cover") || STREQ(stFlag, "coverage")) {
-					sweepMode = TRUE; start = 0; finish = 0;	/* finish set once sweepVec[] is built */
-					break;
-				}
-
 				finish = 0;
 
 				start = finish; finish += numTeensy;
@@ -4581,15 +4571,6 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 		pm1_check_bounds();
 	}
 
-	// The coverage sweep picks its own FFT lengths, exponents and radix sets, and indexes the Mersenne
-	// reference table: any of -fft, -radset, -m or -f would either be ignored or leave start/finish
-	// pointing at a single-case slot, so that the sweep runs nothing and still reports success.
-	if(sweepMode) {
-		if(fftlen || radset != -1 || userSetExponent || modType != MODULUS_TYPE_MERSENNE) {
-			fprintf(stderr,"ERROR: -s c cannot be combined with -fft, -radset, -m or -f.\n");	exit(EXIT_FAILURE);
-		}
-	}
-
 	if(!modType)
 		modType = MODULUS_TYPE_MERSENNE;
 
@@ -4906,83 +4887,12 @@ TIMING_TEST_LOOP:
 	else
 		FILE_ACCESS_MODE[0] = FILE_ACCESS_APPEND;
 
-	/* v21: Build the '-s c' coverage-sweep list.
-
-	Motivation: every -s tier steps through rows of the MersVec[]/MvecPRP[] reference-residue tables, so
-	the set of FFT lengths the self-test can ever exercise is exactly the set of lengths appearing in
-	those tables. It is not all the legal ones. In a SIMD build get_fft_radices() accepts 153 distinct
-	FFT lengths offering 603 (length, radix set) pairs, of which the tables reach 136 lengths / 564 pairs.
-	The 17 lengths with no table row are precisely the odd-31 and odd-63 families - 992, 1008, 1984, 2016,
-	3968, 4032, 7936, 8064, 15872, 16128, 31744, 32256, 63488, 64512, 129024, 258048, 516096 - and they
-	are the only place leading radices 63, 992, 1008 and 4032 are ever used. Four of the 34 leading radices
-	a SIMD build can select thus had, before this, no self-test coverage of any kind; the silent-wrong-
-	residue defects found in radix992 and in the ODD_RADIX==63 carry paths (radix63/1008/4032) all lived
-	there, which is why they survived for years of green self-tests.
-
-	Why this needs no new reference data: the Res64/Res35m1/Res36m1 triplet after a fixed number of
-	iterations is a function of the exponent and the iteration count *only*. It is invariant under the
-	choice of FFT length and radix set - that invariance is the whole basis of the "N of M radix-sets
-	passed" consensus already implemented below. So for an uncovered length L we can borrow the exponent
-	AND the stored residues of the nearest table row at a length L0 <= L: the exponent is guaranteed to
-	fit (it fits at the smaller L0, and roundoff error only improves with the extra headroom), and the
-	stored triplet is the correct answer for it at L just as it is at L0. Every uncovered length thereby
-	gets a fully reference-anchored test, with no new data to generate and nothing to get wrong.
-
-	Scope: lengths up to the largest one in the Large tier. The five uncovered lengths above that
-	(63488K and up, the largest needing a 4 GB residue array) are left to explicit '-fft L -iters 100'
-	invocations, which do now work for an off-table L - see the comment on the not-in-table test above. */
-	if(sweepMode) {
-		const uint32 odd_ok[] = {1,3,5,7,9,11,13,15,31,63};	// Legal odd components, per get_fft_radices()
-		uint32 lmax = MersVec[numTeensy+numTiny+numSmall+numMedium+numLarge-1].fftLength, len;
-		for(i = 0; i < (int)(sizeof(odd_ok)/sizeof(odd_ok[0])); i++) {
-			for(len = odd_ok[i]; len <= lmax; len <<= 1) {
-				if(get_fft_radices(len, 0, 0x0, 0x0, 0) != 0) continue;	// Not a supported length
-				for(j = 0; j < numTest; j++) { if((uint32)MvecPtr[j].fftLength == len) break; }
-				if(j < numTest) continue;								// Already covered by some tier
-				ASSERT(nsweep < (int)(sizeof(sweepVec)/sizeof(sweepVec[0])), "sweepVec[] overflow");
-				sweepVec[nsweep++] = len;
-			}
-		}
-		// Insertion-sort ascending, so the sweep runs cheapest-first and mlucas.cfg comes out ordered:
-		for(i = 1; i < nsweep; i++) {
-			len = sweepVec[i];
-			for(j = i; j > 0 && sweepVec[j-1] > len; j--) sweepVec[j] = sweepVec[j-1];
-			sweepVec[j] = len;
-		}
-		if(!nsweep) {
-			fprintf(stderr,"INFO: every supported FFT length has a reference-table row - nothing to sweep.\n");
-			goto DONE;
-		}
-		ASSERT(start == 0, "coverage sweep: starting index must be 0!");
-		finish = nsweep;
-		fprintf(stderr,"Coverage sweep over the %d supported FFT length(s) with no reference-table row:\n   ",nsweep);
-		for(i = 0; i < nsweep; i++) fprintf(stderr," %u",sweepVec[i]);
-		fprintf(stderr,"\n\n");
-	}
-
 	/* What's the max. FFT length (in K) for the set of self-tests? */
-	if(sweepMode)
-		maxFFT = sweepVec[nsweep-1];
-	else
-		maxFFT = MvecPtr[finish-1].fftLength;
+	maxFFT = MvecPtr[finish-1].fftLength;
 
 	for (xNum = start; xNum < finish; xNum++)    /* Step through the exponents */
 	{
 		new_data = FALSE;	Res64 = Res36m1 = Res35m1 = 0ull;
-
-		/* v21: Which reference-table row supplies this pass's exponent and residues? Normally xNum
-		itself; in coverage-sweep mode, the scratch row at index numTest, filled from the nearest
-		table row at or below the swept FFT length (see the sweepVec[] block above). */
-		xRow = xNum;
-		if(sweepMode) {
-			for(j = numTest-1; j >= 0; j--) { if(MvecPtr[j].fftLength <= (int)sweepVec[xNum]) break; }
-			ASSERT(j >= 0, "coverage sweep: no reference-table row at or below the swept FFT length!");
-			MvecPtr[numTest] = MvecPtr[j];		// Struct copy: exponent + all three residue triplets
-			MvecPtr[numTest].fftLength = sweepVec[xNum];
-			xRow = numTest;
-			fprintf(stderr,"Coverage sweep: FFT length %u K, using exponent %" PRIu64 " and reference residues from the %d K table row.\n",
-				sweepVec[xNum],MvecPtr[numTest].exponent,MvecPtr[j].fftLength);
-		}
 
 		/* If it's a self-test [i.e. timing test] and user hasn't specified #iters, set to default: */
 		if(selfTest && !iters) {
@@ -5001,7 +4911,7 @@ TIMING_TEST_LOOP:
 			mvec_res_t_idx = NINT( log((double)iters)/log(10.) ) - 2;	/* log10(iters) - 2, use slower NINT rather than DNINT here since latter needs correct rounding mode */
 			ASSERT(mvec_res_t_idx < 3,"main: mvec_res_t_idx out of range!");
 			// Use empty-data-slot at top of MersVec[] or MvecPRP[], respectively, for primality & prp single-case tests:
-			if( (modType == MODULUS_TYPE_MERSENNE && MvecPtr[xRow].res_t[mvec_res_t_idx].sh0 == 0)
+			if( (modType == MODULUS_TYPE_MERSENNE && MvecPtr[xNum].res_t[mvec_res_t_idx].sh0 == 0)
 			 || (modType == MODULUS_TYPE_FERMAT   && FermVec[xNum].res_t[mvec_res_t_idx].sh0 == 0) )
 				have_ref = FALSE;
 		}
@@ -5027,7 +4937,7 @@ TIMING_TEST_LOOP:
 			radix_set = 0;
 
 		if(modType == MODULUS_TYPE_MERSENNE)
-			iarg = MvecPtr[xRow].fftLength;
+			iarg = MvecPtr[xNum].fftLength;
 		else if(modType == MODULUS_TYPE_FERMAT)
 			iarg = FermVec[xNum].fftLength;
 
@@ -5048,13 +4958,13 @@ TIMING_TEST_LOOP:
 			}
 			else if(modType == MODULUS_TYPE_MERSENNE)
 			{
-				Res64   = have_ref ? MvecPtr[xRow].res_t[mvec_res_t_idx].sh0 : 0ull;
-				Res35m1 = have_ref ? MvecPtr[xRow].res_t[mvec_res_t_idx].sh1 : 0ull;
-				Res36m1 = have_ref ? MvecPtr[xRow].res_t[mvec_res_t_idx].sh2 : 0ull;
-				retVal = ernstMain(modType,testType,(uint64)MvecPtr[xRow].exponent,iarg,radix_set,maxFFT,iters,&Res64,&Res35m1,&Res36m1,scrnFlag,&runtime);
+				Res64   = have_ref ? MvecPtr[xNum].res_t[mvec_res_t_idx].sh0 : 0ull;
+				Res35m1 = have_ref ? MvecPtr[xNum].res_t[mvec_res_t_idx].sh1 : 0ull;
+				Res36m1 = have_ref ? MvecPtr[xNum].res_t[mvec_res_t_idx].sh2 : 0ull;
+				retVal = ernstMain(modType,testType,(uint64)MvecPtr[xNum].exponent,iarg,radix_set,maxFFT,iters,&Res64,&Res35m1,&Res36m1,scrnFlag,&runtime);
 			}
 			else if(testType == TEST_TYPE_PM1) {
-				retVal = ernstMain(modType,testType,(uint64)MvecPtr[xRow].exponent,iarg,radix_set,maxFFT,iters,&Res64,&Res35m1,&Res36m1,scrnFlag,&runtime);
+				retVal = ernstMain(modType,testType,(uint64)MvecPtr[xNum].exponent,iarg,radix_set,maxFFT,iters,&Res64,&Res35m1,&Res36m1,scrnFlag,&runtime);
 			}
 			else
 				ASSERT(0,"Unsupported modulus and/or test type!");
