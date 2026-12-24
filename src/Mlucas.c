@@ -4135,6 +4135,8 @@ int 	main(int argc, char *argv[])
 	uint32 nfail_unusable = 0;	/* #FFT lengths for which too few radix sets were usable to write */
 								/* a .cfg entry, i.e. lengths the self-test claimed but did not test */
 	uint32 ncase_pass = 0;		/* #(FFT length, radix set) cases which ran and gave the right answer */
+	uint32 ncase_unchecked = 0;	/* #cases which ran but had nothing to check their residue against: no */
+								/* stored reference, and no other radix set at that FFT length */
 	uint32 ncase_skip = 0;		/* #cases which did not run, or ran and gave the wrong answer */
 	uint32 nfft_done = 0;		/* #FFT lengths for which a .cfg entry was written */
 	struct res_triplet new_res = {0ull,0ull,0ull};
@@ -5018,7 +5020,12 @@ TIMING_TEST_LOOP:
 			}
 			else if(radset >= 0)	// If user-specified radix set, do only that one:
 			{
-				++ncase_pass;	goto DONE;
+				// With no stored reference there is nothing to compare this one radix set's residue with:
+				if(new_data)
+					++ncase_unchecked;
+				else
+					++ncase_pass;
+				goto DONE;
 			}
 			else if(new_data)	// New self-test residues being computed - write to .cfg file if get a consensus value:
 			{
@@ -5093,6 +5100,11 @@ TIMING_TEST_LOOP:
 		// FFT length whose remaining radix sets all produce the correct residue. When every set was skipped the
 		// (radix_best < 0) test still catches the length, so no cfg entry gets written on a vacuous 0-of-0.
 		nradix_set_tried = radix_set - nradix_set_skipped;	// #radix-sets actually attempted by this build
+		// With no stored reference, a radix set is only checked by agreeing with another one. If just one
+		// got through, its residue was compared with nothing, so count it as run but not verified:
+		if(new_data && nradix_set_succeed == 1) {
+			--ncase_pass;	++ncase_unchecked;
+		}
 		if(radix_best < 0 || runtime_best == 0.0 || nradix_set_succeed < (nradix_set_tried+1)/2)
 		{
 			sprintf(cbuf, "WARNING: %d of %d radix-sets at FFT length %u K passed (%d skipped as unavailable in this build) - skipping it. PLEASE CHECK YOUR BUILD OPTIONS.\n",nradix_set_succeed,nradix_set_tried,iarg,nradix_set_skipped);
@@ -5171,7 +5183,10 @@ DONE:
 
 		0 - clean: every radix set tried either matched its reference / the cross-radix-set consensus,
 			or was skipped for a reason that does not impugn the answer (excessive ROE, unsupported
-			feature, bad carry), and every FFT length in the requested range yielded a .cfg entry.
+			feature, bad carry), and every FFT length in the requested range yielded a .cfg entry. A case
+			with nothing to check its residue against (no stored reference, and no other radix set at that
+			FFT length) is not known to be wrong either, so it does not fail the run, but the summary lists
+			it as not verified rather than as having given the expected residue.
 		1 - at least one case returned a WRONG ANSWER: a residue mismatch against the built-in
 			reference tables, a disagreement between radix sets at the same FFT length (Res64 is
 			invariant under choice of radix set, so a disagreement is a defect by construction), or an
@@ -5187,7 +5202,9 @@ DONE:
 		having been skipped is a line buried thousands of lines up in the log, which is how e.g. the
 		fact that a stock AVX2 build fails every radix set at 1K and 2K went unremarked. */
 		fprintf(stderr, "\n  Self-test summary: %u of %u (FFT length, radix set) case(s) ran and gave the expected residue;\n",
-			ncase_pass,ncase_pass+ncase_skip);
+			ncase_pass,ncase_pass+ncase_unchecked+ncase_skip);
+		if(ncase_unchecked)
+			fprintf(stderr, "  %u case(s) ran with no reference residue and no other radix set to check against - NOT verified;\n",ncase_unchecked);
 		fprintf(stderr, "  %u case(s) did not (excessive roundoff error, carry/assert failure, or a wrong residue);\n",ncase_skip);
 		fprintf(stderr, "  %u FFT length(s) got a .cfg entry, %u had too few usable radix sets and were NOT tested.\n",nfft_done,nfail_unusable);
 		if(nfail_wrong | nfail_unusable) {
