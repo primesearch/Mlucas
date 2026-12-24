@@ -2740,7 +2740,10 @@ uint64 given_N_get_maxP(uint32 N)
 	leading radix (28, 56, 63, 224, 1008, 44, 176, 352, ...), and at the formula's maxP its roundoff is 25-35% above
 	the scalar build's. Measured over 11K-7168K, it is back to the scalar level at 98-99% of maxP, 97% at worst: */
 	uint32 Nodd = N >> trailz32(N);
-	if(Nodd % 7 == 0 || Nodd % 11 == 0)
+	/* Mersenne moduli only: Fermat-mod runs at those lengths are not affected the same way. With AVX, F25 at
+	1792K (97.05% of the formula maxP) has a maximum error of 0.25 over 1000 iterations, and F26 at 3584K
+	(98.5%) 0.34 over 100, so the cap would only move them to the slower 1920K and 3840K: */
+	if(MODULUS_TYPE != MODULUS_TYPE_FERMAT && (Nodd % 7 == 0 || Nodd % 11 == 0))
 		maxExp2 *= 0.97;
 #endif
 /*

@@ -4472,6 +4472,9 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 
 	if(!modType)
 		modType = MODULUS_TYPE_MERSENNE;
+	// given_N_get_maxP() reads MODULUS_TYPE (its SSE2/AVX cap is for Mersenne moduli only), and the -f
+	// self-test picks its default FFT length below, before ernstMain() sets it:
+	MODULUS_TYPE = modType;
 
 	// Now that have determined the modType, copy any user-set FFT length into the appropriate field:
 	if(fftlen) {
