@@ -4138,6 +4138,7 @@ int 	main(int argc, char *argv[])
 	uint32 ncase_unchecked = 0;	/* #cases which ran but had nothing to check their residue against: no */
 								/* stored reference, and no other radix set at that FFT length */
 	uint32 ncase_skip = 0;		/* #cases which did not run, or ran and gave the wrong answer */
+	uint32 nfail_cfg_write = 0;	/* #FFT lengths which passed but whose .cfg entry could not be written */
 	uint32 nfft_done = 0;		/* #FFT lengths for which a .cfg entry was written */
 	struct res_triplet new_res = {0ull,0ull,0ull};
 	struct testMers*MvecPtr = MersVec;	// Set this to point at either MersVec (the default) or MvecPRP, depending on test type
@@ -5109,13 +5110,13 @@ TIMING_TEST_LOOP:
 		{
 			sprintf(cbuf, "WARNING: %d of %d radix-sets at FFT length %u K passed (%d skipped as unavailable in this build) - skipping it. PLEASE CHECK YOUR BUILD OPTIONS.\n",nradix_set_succeed,nradix_set_tried,iarg,nradix_set_skipped);
 			fprintf(stderr,"%s", cbuf);
-			++nfail_unusable;	// v21: this length was claimed by the sweep but not actually tested
+			++nfail_unusable;	// v21: this length was claimed by the self-test but not actually tested
 		}
 		/* If get a nonzero best-runtime, write the corresponding radix set index to the .cfg file: */
 		else
 		{
 			sprintf(cbuf, "INFO: %d of %d radix-sets at FFT length %u K passed (%d skipped as unavailable in this build) - writing cfg-file entry.\n",nradix_set_succeed,nradix_set_tried,iarg,nradix_set_skipped);
-			fprintf(stderr,"%s", cbuf);	++nfft_done;
+			fprintf(stderr,"%s", cbuf);
 
 			/* Divide by the number of iterations done in the self-test: */
 		#ifdef MULTITHREAD	// In || mode the mod_square routines use getRealTime() to accumulate wall-clock time, thus CLOCKS_PER_SEC not needed
@@ -5163,7 +5164,16 @@ TIMING_TEST_LOOP:
 				fprintf(fp, "\tp = %s: %d-iter Res mod 2^64, 2^35-1, 2^36-1 = %016" PRIX64 ", %11.0f, %11.0f",ESTRING,iters,new_res.sh0,(double)new_res.sh1,(double)new_res.sh2);
 
 			fprintf(fp,"\n");
-			fclose(fp); fp = 0x0;
+			/* Count the entry only once it is known to be written: a failed fprintf() only sets the stream's
+			sticky error flag, and a failed fclose() means buffered data was dropped (e.g. a full disk): */
+			i = ferror(fp);
+			if(fclose(fp)) i = 1;
+			fp = 0x0;
+			if(i) {
+				fprintf(stderr, "ERROR: Unable to write the entry for FFT length %u K to %s.\n", iarg, CONFIGFILE);
+				++nfail_cfg_write;
+			} else
+				++nfft_done;
 
 			/* if just adding entry for a single FFT length needed for current exponent, return to here: */
 			if (quick_self_test) {
@@ -5193,7 +5203,8 @@ DONE:
 			identically-zero residue. This is never a legitimate outcome and always indicates a bug in
 			the program, the compiler, or the hardware.
 		2 - no wrong answers, but at least one FFT length in the requested range had too few usable
-			radix sets to write a .cfg entry, i.e. the sweep silently did not test what it claimed.
+			radix sets to write a .cfg entry, i.e. the self-test silently did not test what it claimed,
+			or passed but its .cfg entry could not be written (e.g. a full disk).
 
 	Callers wanting the strongest gate should treat any nonzero status as failure; callers on a host
 	with a known-marginal FFT length can gate on status 1 alone and still catch every wrong answer. */
@@ -5207,12 +5218,16 @@ DONE:
 			fprintf(stderr, "  %u case(s) ran with no reference residue and no other radix set to check against - NOT verified;\n",ncase_unchecked);
 		fprintf(stderr, "  %u case(s) did not (excessive roundoff error, carry/assert failure, or a wrong residue);\n",ncase_skip);
 		fprintf(stderr, "  %u FFT length(s) got a .cfg entry, %u had too few usable radix sets and were NOT tested.\n",nfft_done,nfail_unusable);
-		if(nfail_wrong | nfail_unusable) {
+		if(nfail_cfg_write)
+			fprintf(stderr, "  %u FFT length(s) passed, but their .cfg entry could not be written.\n",nfail_cfg_write);
+		if(nfail_wrong | nfail_unusable | nfail_cfg_write) {
 			fprintf(stderr, "\n  Self-test FAILED:\n");
 			if(nfail_wrong)
 				fprintf(stderr, "    %u case(s) returned a wrong answer (residue mismatch, radix-set disagreement or zero residue).\n",nfail_wrong);
 			if(nfail_unusable)
 				fprintf(stderr, "    %u FFT length(s) had too few usable radix sets and were skipped - they were NOT tested.\n",nfail_unusable);
+			if(nfail_cfg_write)
+				fprintf(stderr, "    %u FFT length(s) passed, but writing their .cfg entry failed.\n",nfail_cfg_write);
 			fprintf(stderr, "\n  Done ...\n\n");
 			return nfail_wrong ? 1 : 2;
 		}
