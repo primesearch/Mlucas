@@ -24,6 +24,9 @@
 *   COMPILING AND RUNNING THE PROGRAM: see https://www.mersenneforum.org/mayer/README.html *
 ******************************************************************************************/
 #include "Mlucas.h"
+#if !(defined(OS_TYPE_WINDOWS) || defined(__MINGW32__))
+	#include <sys/stat.h>	// fstat() and fchmod(), for cfgReplaceEntry()
+#endif
 #ifndef imul_macro_h_included
 	#error imul_macro.h file not included in build!
 #endif
@@ -4029,6 +4032,7 @@ int 	main(int argc, char *argv[])
 	uint32	iarg = 0, iters = 0, k = 0, maxFFT, findex = 0;
 	double	darg;
 	int		new_cfg = FALSE;
+	char	cfg_entry[STR_MAX_LEN];	/* One .cfg-file entry line, formatted before it is written */
 	int		i,j, idum, nargs, scrnFlag, maxAllocSet = FALSE, nbufSet = FALSE;
 	int		start = -1, finish = -1, modType = 0, testType = 0, selfTest = 0, userSetExponent = 0, xNum = 0;
 #ifdef MULTITHREAD
@@ -4932,35 +4936,15 @@ TIMING_TEST_LOOP:
 		#else
 			tdiff = runtime_best/((double)iters*CLOCKS_PER_SEC);
 		#endif
-			/* Replace any entry this file already holds for this FFT length, rather than appending a
-			second one that get_preferred_fft_radix() would then refuse to read past. See the
-			cfgDropStaleEntry() comment: */
-			if(!new_cfg && !cfgDropStaleEntry((uint32)iarg)) {
-				snprintf(cbuf, sizeof(cbuf), "ERROR: Unable to replace the existing entry for FFT length %uK in %s, and appending a second one would leave a file that later runs refuse to read. Check that the directory holding %s is writable, or delete that entry by hand, and retry.\n", iarg, CONFIGFILE, CONFIGFILE);
-				fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf);
-			}
-			fp = mlucas_fopen(CONFIGFILE,FILE_ACCESS_MODE);
-			if(!fp) {
-				sprintf(cbuf  , "INFO: Unable to open %s file in %s mode ... \n", CONFIGFILE, FILE_ACCESS_MODE);
-				fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf);
-			}
-
-			/* Put code version on line 1.
-			Only want to do this once; subsequent mlucas_fopen/fprintf are in append mode:
-			*/
-			if(new_cfg && FILE_ACCESS_MODE[0] == FILE_ACCESS_WRITE) {
-				fprintf(fp, "%s\n", VERSION);
-				FILE_ACCESS_MODE[0]=FILE_ACCESS_APPEND;
-			}
-
-			/* Print per-iteration time in sec and best FFT radix set into comment field.
+			/* Format the entry first, so that replacing an existing one can write it in the same step.
+			   Print per-iteration time in sec and best FFT radix set into comment field.
 			   Use fixed-width padded formats so #bytes per line is constant (needed to allow update mode).
 
 			   5/01/2007: eliminate the print of radix_best, since that makes things dependent on the tables
 			   in get_fft_radices() never changing - we only care about the actual *radices*, not the index into
 			   the get_fft_radices case{} selector which yields them.
 			*/
-			fprintf(fp, "%10d  msec/iter = %7.2f  ROE[avg,max] = [%10.9f, %10.9f]  radices = ", iarg, 1000*tdiff, roerr_avg, roerr_max);
+			j = snprintf(cfg_entry, sizeof(cfg_entry), "%10d  msec/iter = %7.2f  ROE[avg,max] = [%10.9f, %10.9f]  radices = ", iarg, 1000*tdiff, roerr_avg, roerr_max);
 			/*
 				Double-check existence of, and print info about,
 				best radix set found for this FFT length:
@@ -4972,14 +4956,39 @@ TIMING_TEST_LOOP:
 			/* Zero-pad the radices-printing to the full length of the RADIX_VEC array
 			so each line has same length (needed to allow update mode):
 			*/
-			for(i = 0; i < 10; i++){ fprintf(fp,"%3u",RADIX_VEC[i]); };
+			for(i = 0; i < 10; i++){ j += snprintf(cfg_entry + j, sizeof(cfg_entry) - j, "%3u",RADIX_VEC[i]); };
 
 			/* If it's a new self-test residue being computed, add the SH residues to the .cfg file line */
 			if(new_data)
-				fprintf(fp, "\tp = %s: %d-iter Res mod 2^64, 2^35-1, 2^36-1 = %016" PRIX64 ", %11.0f, %11.0f",ESTRING,iters,new_res.sh0,(double)new_res.sh1,(double)new_res.sh2);
+				j += snprintf(cfg_entry + j, sizeof(cfg_entry) - j, "\tp = %s: %d-iter Res mod 2^64, 2^35-1, 2^36-1 = %016" PRIX64 ", %11.0f, %11.0f",ESTRING,iters,new_res.sh0,(double)new_res.sh1,(double)new_res.sh2);
+			ASSERT(j > 0 && j < (int)sizeof(cfg_entry) - 1, "cfg-file entry does not fit its buffer!");
+			cfg_entry[j++] = '\n';	cfg_entry[j] = '\0';
 
-			fprintf(fp,"\n");
-			fclose(fp); fp = 0x0;
+			/* Replace any entry this file already holds for this FFT length, rather than appending a
+			second one that get_preferred_fft_radix() would then refuse to read past. If there is one,
+			cfgReplaceEntry() writes the new entry in the same rewrite; otherwise append it. See the
+			cfgReplaceEntry() comment: */
+			j = new_cfg ? 0 : cfgReplaceEntry((uint32)iarg, cfg_entry);
+			if(j < 0) {
+				snprintf(cbuf, sizeof(cbuf), "ERROR: Unable to replace the existing entry for FFT length %uK in %s, and appending a second one would leave a file that later runs refuse to read. Check that the directory holding %s is writable, or delete that entry by hand, and retry.\n", iarg, CONFIGFILE, CONFIGFILE);
+				fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf);
+			}
+			if(j == 0) {
+				fp = mlucas_fopen(CONFIGFILE,FILE_ACCESS_MODE);
+				if(!fp) {
+					sprintf(cbuf  , "INFO: Unable to open %s file in %s mode ... \n", CONFIGFILE, FILE_ACCESS_MODE);
+					fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf);
+				}
+				/* Put code version on line 1.
+				Only want to do this once; subsequent mlucas_fopen/fprintf are in append mode:
+				*/
+				if(new_cfg && FILE_ACCESS_MODE[0] == FILE_ACCESS_WRITE) {
+					fprintf(fp, "%s\n", VERSION);
+					FILE_ACCESS_MODE[0]=FILE_ACCESS_APPEND;
+				}
+				fputs(cfg_entry, fp);
+				fclose(fp); fp = 0x0;
+			}
 
 			/* if just adding entry for a single FFT length needed for current exponent, return to here: */
 			if (quick_self_test) {
@@ -5055,39 +5064,55 @@ entries for FFT length %uK ... please delete or comment out all but one entry"),
 one directory were enough to leave behind a .cfg file that aborted every subsequent production run
 there, until the user hand-edited it. The program was writing a file it then refused to read.
 
-Drop any existing entry for this FFT length before the caller appends the new one. The thread count
-is part of an entry's identity where the file records one - get_preferred_fft_radix() only trusts
-entries whose count matches the current run, so a .cfg file may legitimately hold one entry per
-(FFT length, thread count) - hence only an entry with a matching count is replaced. An entry with no
+Replace any existing entry for this FFT length with [entry], a complete line including its newline.
+The thread count is part of an entry's identity where the file records one - get_preferred_fft_radix()
+only trusts entries whose count matches the current run, so a .cfg file may legitimately hold one entry
+per (FFT length, thread count) - hence only an entry with a matching count is replaced. An entry with no
 thread-count field is replaced unconditionally: it is exactly what this run is re-timing.
 
-Writes via a scratch file next to the target and mlucas_rename()s over it, so an interrupted rewrite
-cannot truncate the .cfg file. (Not a bare rename(): the Windows CRT one refuses to replace an existing
-file, so there every drop would fail.) A failure at any step, including a read or write error part-way
-through, leaves the original untouched.
+When there is something to replace, the file is rewritten without the old entry and with [entry] at the
+end, staged in a scratch file and published with mlucas_fclose_atomic(), which fsyncs it and
+mlucas_rename()s it over the .cfg file. At every instant the file on disk is then either the old one or
+the complete new one, never one with the old entry gone and the new one not yet added. (Not a bare
+rename(): the Windows CRT one refuses to replace an existing file.) The scratch file gets the .cfg file's
+permission bits, so the rewrite does not reset them. A failure at any step, including a read or write
+error part-way through, leaves the original untouched.
 
-Returns TRUE if the caller may append its entry: there was nothing to drop, or the drop succeeded.
-Returns FALSE if an entry the reader would count may still be in the file - appending then would
-recreate exactly the duplicate this function exists to prevent, so the caller must not.
+When there is nothing to replace, nothing is written: the caller appends [entry] to the file in place,
+as before, so the common case does not rewrite the file at all.
+
+Returns 1 if [entry] has been written in place of the old entry; 0 if there was nothing to replace and
+the caller should append it; -1 if an entry the reader would count may still be in the file, in which
+case appending would recreate exactly the duplicate this function exists to prevent, so the caller must
+not.
+
+Known limit: if the .cfg file is a symbolic link, the rename replaces the link with a regular file and
+the file it pointed to keeps the old entry. Appending, the common case, follows the link as before.
 */
-int cfgDropStaleEntry(uint32 kblocks)
+int cfgReplaceEntry(uint32 kblocks, const char *entry)
 {
-	char tmp_name[STR_MAX_LEN], line[STR_MAX_LEN];
+	char line[STR_MAX_LEN];
 	FILE *fp, *ft;
 	char *nt_addr;
 	uint32 i, nt, ndrop = 0;
-	int first = TRUE, rd_err, wr_err;
+	int first = TRUE, rd_err, last_nl = TRUE;
+	size_t len;
 
-	snprintf(tmp_name, sizeof(tmp_name), "%s.new", CONFIGFILE);	// All names MLUCAS_PATH-relative
-	if(!(fp = mlucas_fopen(CONFIGFILE, "r")))	// No .cfg file yet - nothing to drop
-		return TRUE;
-	/* NULL if the directory is read-only; scan the file anyway, to learn whether anything needed dropping: */
-	ft = mlucas_fopen(tmp_name, "w");
+	if(!(fp = mlucas_fopen(CONFIGFILE, "r")))	// No .cfg file yet - nothing to replace
+		return 0;
+	/* NULL if the directory is read-only; scan the file anyway, to learn whether anything needed replacing: */
+	ft = mlucas_fopen_atomic(CONFIGFILE, "w");
+#if !(defined(OS_TYPE_WINDOWS) || defined(__MINGW32__))
+	if(ft) {	// Keep the .cfg file's permissions: the scratch file is created with the umask's
+		struct stat st;
+		if(fstat(fileno(fp), &st) == 0)
+			fchmod(fileno(ft), st.st_mode & 07777);
+	}
+#endif
 	while(fgets(line, sizeof(line), fp)) {
 		if(first) {	// Line 1 is the program version, not an entry - and would parse as a length
-			first = FALSE;	if(ft) fputs(line, ft);	continue;
-		}
-		if(sscanf(line, "%u", &i) == 1 && i == kblocks && strstr(line, "msec/iter =")) {
+			first = FALSE;
+		} else if(sscanf(line, "%u", &i) == 1 && i == kblocks && strstr(line, "msec/iter =")) {
 			/* get_preferred_fft_radix() counts a line as an entry only if it also holds a timing, so a
 			same-length line without one (a comment starting with a number, say) is kept. Of the entries,
 			keep exactly the ones it may skip - a parseable thread count other than this run's - and drop
@@ -5097,26 +5122,29 @@ int cfgDropStaleEntry(uint32 kblocks)
 				++ndrop;	continue;
 			}
 		}
-		if(ft) fputs(line, ft);
+		if(ft) {
+			fputs(line, ft);
+			len = strlen(line);	last_nl = (len > 0 && line[len-1] == '\n');
+		}
 	}
-	/* fgets() returns NULL on a read error just as at EOF, and a failed fputs() leaves only the
-	stream's sticky error flag, which fclose() need not report - so check both streams, else a
-	truncated copy could be rename()d over the original. A read error also means an entry may sit
-	in the part of the file not seen: */
+	/* fgets() returns NULL on a read error just as at EOF, so check for one: a read error means an
+	entry may sit in the part of the file not seen, and the copy is short. A failed fputs() leaves
+	only the stream's sticky error flag, which mlucas_fclose_atomic() checks: */
 	rd_err = ferror(fp);
 	fclose(fp);
-	if(!ft)
-		return !rd_err && !ndrop;
-	wr_err = ferror(ft);
-	if(fclose(ft))
-		wr_err = TRUE;
 	if(!rd_err && !ndrop) {	// Nothing to replace
-		mlucas_remove(tmp_name);	return TRUE;
+		if(ft) mlucas_discard_atomic(CONFIGFILE, ft);
+		return 0;
 	}
-	if(!rd_err && !wr_err && !mlucas_rename(tmp_name, CONFIGFILE))
-		return TRUE;
-	mlucas_remove(tmp_name);
-	return FALSE;
+	if(!ft)
+		return -1;
+	if(rd_err) {
+		mlucas_discard_atomic(CONFIGFILE, ft);	return -1;
+	}
+	if(!last_nl)	// A last kept line with no newline would otherwise run into the new entry
+		fputc('\n', ft);
+	fputs(entry, ft);
+	return mlucas_fclose_atomic(CONFIGFILE, ft) ? -1 : 1;
 }
 
 /******************/

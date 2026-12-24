@@ -86,7 +86,7 @@ void	generate_JSON_report(
 	const uint32 B1, const uint64 B2, const char *factor, const uint32 s2_partial, char *p_cstr
 );
 void	print_help(void);
-int		cfgDropStaleEntry(uint32 kblocks);
+int		cfgReplaceEntry(uint32 kblocks, const char *entry);
 int		cfgNeedsUpdating(const char *p_in_line);
 const char *returnMlucasErrCode(uint32 ierr);
 void	printMlucasErrCode(uint32 ierr);
