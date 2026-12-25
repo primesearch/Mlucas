@@ -1665,11 +1665,17 @@ shifts 0, 1400560 and 12345, for 144 at 288K {144,8,8,16}, 176 at 352K {176,8,8,
 	gcc 15			-							ok
 
 Clang 21 vectorizes the loop the same way (same width and interleave count) and gets it right, so this
-is a codegen fix in 21, not a cost-model change hiding the bug. Clang 18 also vectorizes this loop in an
-AVX2 build (VF 4), and there the residues are correct, so only AVX-512 builds need the pragma.
+is a codegen fix in 21, not a cost-model change hiding the bug.
+The pragma does not depend on the USE_* SIMD mode, since that says nothing about what the compiler may
+vectorize with: a scalar build gets -march=native too. In a 32-bit x86 one, clang 19 vectorizes this loop
+with whatever the CPU has, and some residues are wrong: on an AVX2-only CPU (VF 4) 208 at 208K, 416K and
+832K at some shifts (4 of 8 tried at 208K), and on some of the CI runners 144, 176 and 208 at many lengths.
+-mno-avx2, or turning off the loop vectorizer for the one file, gives the right ones. A 64-bit AVX2 build
+with clang 18 (VF 4) was correct, but this is a dispatch loop with nothing to gain from vectorizing, so
+it is turned off in every build.
 Apple clang numbers its releases independently of upstream LLVM, so it is treated as affected whatever
 its major version. Expands to nothing everywhere else: gcc warns on an unrecognized pragma under -Wall. */
-#if defined(__clang__) && defined(USE_AVX512) \
+#if defined(__clang__) \
 	&& (defined(__apple_build_version__) || (__clang_major__ >= 14 && __clang_major__ <= 20))
 	#define CLANG_NO_LOOP_VECTORIZE	_Pragma("clang loop vectorize(disable)")
 #else
