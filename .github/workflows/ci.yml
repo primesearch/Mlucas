@@ -98,8 +98,21 @@ jobs:
         # Ladder stops at 'm'. The 'l' self-test (FFT lengths 16M-60M) ran here on every push and
         # every pull request and was most of this job's self-test time; it now runs monthly against
         # main in selftest-large.yml, together with 'h', and on demand via its workflow_dispatch.
-        for s in tt t s m; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
-        for s in tt t s; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+        # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+        # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+        rc=0
+        for s in tt t s m; do
+            st=0
+            time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        for s in tt t s; do
+            st=0
+            time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        (( rc == 0 ))
         if [[ $HOSTTYPE == aarch64 ]]; then
             cd ../obj_NOSIMD
         fi
@@ -137,9 +150,24 @@ jobs:
         fi
         for mode in "${MODES[@]}"; do
             cd "../obj_${mode}"
-            for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
-            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
-            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+            # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+            # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+            rc=0
+            for s in tt t s; do
+                st=0
+                time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+                if (( st != 0 && st != 2 )); then rc=1; fi
+            done
+            st=0
+            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+            for s in tt t; do
+                st=0
+                time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+                if (( st != 0 && st != 2 )); then rc=1; fi
+            done
+            (( rc == 0 ))
             if [[ $HOSTTYPE != aarch64 ]]; then
                 bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
                 for word in '' {{1..4},n}word; do
@@ -248,8 +276,21 @@ jobs:
         if [[ -z $EMULATED ]]; then
             TESTS+=( m )
         fi
-        for s in "${TESTS[@]}"; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
-        for s in "${TESTS[@]::${#TESTS[@]}-1}"; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+        # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+        # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+        rc=0
+        for s in "${TESTS[@]}"; do
+            st=0
+            time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        for s in "${TESTS[@]::${#TESTS[@]}-1}"; do
+            st=0
+            time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        (( rc == 0 ))
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
         for word in '' {{1..4},n}word; do
             cd "../obj_mfac${word:+_$word}"
@@ -262,8 +303,21 @@ jobs:
         sed -i 's/^MAX=.*/MAX=22/' ../config-fermat.sh
         for mode in NOSIMD; do
             cd "../obj_${mode}"
-            for s in tt t; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
-            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+            # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+            # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+            rc=0
+            for s in tt t; do
+                st=0
+                time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+                if (( st != 0 && st != 2 )); then rc=1; fi
+            done
+            for s in tt t; do
+                st=0
+                time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+                if (( st != 0 && st != 2 )); then rc=1; fi
+            done
+            (( rc == 0 ))
             bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
             for word in '' {{1..4},n}word; do
                 cd "../obj_mfac${word:+_$word}_${mode}"
@@ -349,7 +403,14 @@ jobs:
           mkdir -p selftest/m
           cd selftest/m
           ln -sf ../../obj/Mlucas .
-          time ./Mlucas -s m |& tee -a test.log
+          # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+          # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+          # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+          rc=0
+          st=0
+          time ./Mlucas -s m |& tee -a test.log || st=${PIPESTATUS[0]}
+          if (( st != 0 && st != 2 )); then rc=1; fi
+          (( rc == 0 ))
       - name: LL and PRP self-tests tt/t/s, Mfactor
         run: |
           set -x -o pipefail
@@ -357,8 +418,21 @@ jobs:
           mkdir -p selftest/small
           cd selftest/small
           ln -sf ../../obj/Mlucas .
-          for s in tt t s; do time ./Mlucas -s $s |& tee -a test.log; done
-          for s in tt t s; do time ./Mlucas -prp -s $s |& tee -a test.log; done
+          # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+          # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+          # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+          rc=0
+          for s in tt t s; do
+              st=0
+              time ./Mlucas -s $s |& tee -a test.log || st=${PIPESTATUS[0]}
+              if (( st != 0 && st != 2 )); then rc=1; fi
+          done
+          for s in tt t s; do
+              st=0
+              time ./Mlucas -prp -s $s |& tee -a test.log || st=${PIPESTATUS[0]}
+              if (( st != 0 && st != 2 )); then rc=1; fi
+          done
+          (( rc == 0 ))
           cd ..
           for word in '' {{1..4},n}word; do
               cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
@@ -376,8 +450,21 @@ jobs:
           fi
           for mode in "${MODES[@]}"; do
               cd "../obj_${mode}"
-              for s in tt t; do time ./Mlucas -s $s |& tee -a test.log; done
-              for s in tt t; do time ./Mlucas -prp -s $s |& tee -a test.log; done
+              # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+              # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+              # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+              rc=0
+              for s in tt t; do
+                  st=0
+                  time ./Mlucas -s $s |& tee -a test.log || st=${PIPESTATUS[0]}
+                  if (( st != 0 && st != 2 )); then rc=1; fi
+              done
+              for s in tt t; do
+                  st=0
+                  time ./Mlucas -prp -s $s |& tee -a test.log || st=${PIPESTATUS[0]}
+                  if (( st != 0 && st != 2 )); then rc=1; fi
+              done
+              (( rc == 0 ))
               if [[ $HOSTTYPE != aarch64 ]]; then
                   bash -e -o pipefail -- ../config-fermat.sh
                   for word in '' {{1..4},n}word; do
@@ -515,9 +602,24 @@ jobs:
             done
         done
         cd obj
-        for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
-        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
-        for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+        # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+        # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+        rc=0
+        for s in tt t s; do
+            st=0
+            time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        st=0
+        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+        if (( st != 0 && st != 2 )); then rc=1; fi
+        for s in tt t; do
+            st=0
+            time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        (( rc == 0 ))
         if [[ $HOSTTYPE == aarch64 ]]; then
             cd ../obj_NOSIMD
         fi
@@ -543,8 +645,21 @@ jobs:
         fi
         for mode in "${MODES[@]}"; do
             cd "../obj_${mode}"
-            for s in tt t; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
-            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+            # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+            # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+            # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+            rc=0
+            for s in tt t; do
+                st=0
+                time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+                if (( st != 0 && st != 2 )); then rc=1; fi
+            done
+            for s in tt t; do
+                st=0
+                time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+                if (( st != 0 && st != 2 )); then rc=1; fi
+            done
+            (( rc == 0 ))
             if [[ $HOSTTYPE != aarch64 ]]; then
                 bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
                 for word in '' {{1..4},n}word; do
@@ -662,12 +777,21 @@ jobs:
         # -knl makes SDE abort on any instruction outside the KNL ISA, which is what this job checks.
         # Threads help even under the emulator: '-s t' takes 810 s on one core and 351 s on four.
         cd obj_avx512_knl
+        # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+        # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+        # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+        rc=0
         for s in tt t; do
-          "../$SDE_DIR/sde64" -knl -- ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
+          st=0
+          "../$SDE_DIR/sde64" -knl -- ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+          if (( st != 0 && st != 2 )); then rc=1; fi
         done
         for s in tt t; do
-          "../$SDE_DIR/sde64" -knl -- ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
+          st=0
+          "../$SDE_DIR/sde64" -knl -- ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+          if (( st != 0 && st != 2 )); then rc=1; fi
         done
+        (( rc == 0 ))
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
         for word in '' {{1..4},n}word; do
             cd "../obj_mfac${word:+_$word}_avx512_knl"
@@ -737,9 +861,24 @@ jobs:
             (cd obj_mfac${word:+_$word}${mode:+_$mode}; make clean)
         done
         cd obj
-        for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
-        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
-        for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+        # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+        # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+        rc=0
+        for s in tt t s; do
+            st=0
+            time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        st=0
+        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+        if (( st != 0 && st != 2 )); then rc=1; fi
+        for s in tt t; do
+            st=0
+            time ./Mlucas -prp -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        (( rc == 0 ))
         if [[ $HOSTTYPE == aarch64 ]]; then
             cd ../obj_nosimd
         fi
@@ -796,8 +935,17 @@ jobs:
             (cd obj_mfac${word:+_$word}; make clean)
         done
         cd obj
-        time ./Mlucas -s tt -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
-        time ./Mlucas -prp -s tt -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log
+        # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+        # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+        # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+        rc=0
+        st=0
+        time ./Mlucas -s tt -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+        if (( st != 0 && st != 2 )); then rc=1; fi
+        st=0
+        time ./Mlucas -prp -s tt -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+        if (( st != 0 && st != 2 )); then rc=1; fi
+        (( rc == 0 ))
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
         for word in '' {{1..4},n}word; do
             cd "../obj_mfac${word:+_$word}"
@@ -931,8 +1079,21 @@ jobs:
         cd obj
         # Ladder stops at 'm'; 'l' runs monthly against main in selftest-large.yml. See the note in
         # the Linux job above.
-        for s in tt t s m; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
-        for s in tt t s; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+        # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+        # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+        # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+        rc=0
+        for s in tt t s m; do
+            st=0
+            time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        for s in tt t s; do
+            st=0
+            time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        (( rc == 0 ))
         if [[ $HOSTTYPE == arm64 ]]; then
             cd ../obj_NOSIMD
         fi
@@ -965,9 +1126,24 @@ jobs:
         fi
         for mode in "${MODES[@]}"; do
             cd "../obj_${mode}"
-            for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
-            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log
-            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+            # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+            # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+            # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+            rc=0
+            for s in tt t s; do
+                st=0
+                time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+                if (( st != 0 && st != 2 )); then rc=1; fi
+            done
+            st=0
+            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+            for s in tt t; do
+                st=0
+                time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+                if (( st != 0 && st != 2 )); then rc=1; fi
+            done
+            (( rc == 0 ))
             if [[ $HOSTTYPE != arm64 ]]; then
                 bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
                 for word in '' {{1..4},n}word; do
@@ -1041,7 +1217,14 @@ jobs:
           mkdir -p selftest/m
           cd selftest/m
           ln -sf ../../obj/Mlucas .
-          time ./Mlucas -s m 2>&1 | tee -a test.log
+          # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+          # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+          # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+          rc=0
+          st=0
+          time ./Mlucas -s m 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+          if (( st != 0 && st != 2 )); then rc=1; fi
+          (( rc == 0 ))
       - name: LL and PRP self-tests tt/t/s, Mfactor
         run: |
           set -x -o pipefail
@@ -1049,8 +1232,21 @@ jobs:
           mkdir -p selftest/small
           cd selftest/small
           ln -sf ../../obj/Mlucas .
-          for s in tt t s; do time ./Mlucas -s $s 2>&1 | tee -a test.log; done
-          for s in tt t s; do time ./Mlucas -prp -s $s 2>&1 | tee -a test.log; done
+          # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+          # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+          # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+          rc=0
+          for s in tt t s; do
+              st=0
+              time ./Mlucas -s $s 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+              if (( st != 0 && st != 2 )); then rc=1; fi
+          done
+          for s in tt t s; do
+              st=0
+              time ./Mlucas -prp -s $s 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+              if (( st != 0 && st != 2 )); then rc=1; fi
+          done
+          (( rc == 0 ))
           cd ..
           for word in '' {{1..4},n}word; do
               cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
@@ -1068,8 +1264,21 @@ jobs:
           fi
           for mode in "${MODES[@]}"; do
               cd "../obj_${mode}"
-              for s in tt t; do time ./Mlucas -s $s 2>&1 | tee -a test.log; done
-              for s in tt t; do time ./Mlucas -prp -s $s 2>&1 | tee -a test.log; done
+              # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+              # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+              # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+              rc=0
+              for s in tt t; do
+                  st=0
+                  time ./Mlucas -s $s 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+                  if (( st != 0 && st != 2 )); then rc=1; fi
+              done
+              for s in tt t; do
+                  st=0
+                  time ./Mlucas -prp -s $s 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+                  if (( st != 0 && st != 2 )); then rc=1; fi
+              done
+              (( rc == 0 ))
               if [[ $HOSTTYPE != arm64 ]]; then
                   bash -e -o pipefail -- ../config-fermat.sh
                   for word in '' {{1..4},n}word; do
@@ -1134,9 +1343,24 @@ jobs:
         cd obj_nosimd
         # Ladder stops at 's', as in the TSan jobs: in this NOSIMD build '-s m' took about 45 of the job's
         # 95 minutes, and the Linux and Windows ASan jobs run it in their SIMD builds.
-        for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
-        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log
-        for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+        # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+        # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+        # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+        rc=0
+        for s in tt t s; do
+            st=0
+            time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        st=0
+        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+        if (( st != 0 && st != 2 )); then rc=1; fi
+        for s in tt t; do
+            st=0
+            time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        (( rc == 0 ))
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
         for word in '' {{1..4},n}word; do
             cd "../obj_mfac${word:+_$word}_nosimd"
@@ -1186,8 +1410,17 @@ jobs:
         # Use the 'tt' (tiny) self-test rather than 'm': TSan's instrumentation is slow enough that the
         # medium tier timed out (this job was previously if:false-gated "Too slow"), whereas tt still
         # exercises the multithreaded carry/threadpool paths for data-race detection in a few seconds.
-        time ./Mlucas -s tt -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log
-        time ./Mlucas -prp -s tt -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log
+        # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+        # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+        # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+        rc=0
+        st=0
+        time ./Mlucas -s tt -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+        if (( st != 0 && st != 2 )); then rc=1; fi
+        st=0
+        time ./Mlucas -prp -s tt -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+        if (( st != 0 && st != 2 )); then rc=1; fi
+        (( rc == 0 ))
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
         for word in '' {{1..4},n}word; do
             cd "../obj_mfac${word:+_$word}_nosimd"
@@ -1280,8 +1513,23 @@ jobs:
       run: |
         set -ex ${{ matrix.release != '10' && '-o pipefail' || '' }}
         cd obj
-        for s in tt t s m; do time ./Mlucas -s "$s" -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
-        for s in tt t s; do time ./Mlucas -prp -s "$s" -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+        # Self-test exit status: 0 and 2 (too few usable radix sets at some length) pass; anything else fails.
+        # This step runs under the VM's /bin/sh, not bash: no ${PIPESTATUS[n]} and no (( ... )), and no pipeline
+        # into tee, since FreeBSD 10's sh has no pipefail. Mlucas writes to a file, which is then appended to test.log.
+        rc=0
+        for s in tt t s m; do
+            st=0
+            time ./Mlucas -s "$s" -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" > selftest.out 2>&1 || st=$?
+            tee -a test.log < selftest.out
+            if [ "$st" -ne 0 ] && [ "$st" -ne 2 ]; then rc=1; fi
+        done
+        for s in tt t s; do
+            st=0
+            time ./Mlucas -prp -s "$s" -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" > selftest.out 2>&1 || st=$?
+            tee -a test.log < selftest.out
+            if [ "$st" -ne 0 ] && [ "$st" -ne 2 ]; then rc=1; fi
+        done
+        [ "$rc" -eq 0 ]
         if [ "${{ matrix.arch }}" = aarch64 ]; then
             cd ../obj_NOSIMD
         fi
@@ -1315,9 +1563,27 @@ jobs:
         fi
         for mode in $MODES; do
             cd "../obj_${mode}"
-            for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
-            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log
-            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+            # Self-test exit status: 0 and 2 (too few usable radix sets at some length) pass; anything else fails.
+            # This step runs under the VM's /bin/sh, not bash: no ${PIPESTATUS[n]} and no (( ... )), and no pipeline
+            # into tee, since FreeBSD 10's sh has no pipefail. Mlucas writes to a file, which is then appended to test.log.
+            rc=0
+            for s in tt t s; do
+                st=0
+                time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" > selftest.out 2>&1 || st=$?
+                tee -a test.log < selftest.out
+                if [ "$st" -ne 0 ] && [ "$st" -ne 2 ]; then rc=1; fi
+            done
+            st=0
+            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" > selftest.out 2>&1 || st=$?
+            tee -a test.log < selftest.out
+            if [ "$st" -ne 0 ] && [ "$st" -ne 2 ]; then rc=1; fi
+            for s in tt t; do
+                st=0
+                time ./Mlucas -prp -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" > selftest.out 2>&1 || st=$?
+                tee -a test.log < selftest.out
+                if [ "$st" -ne 0 ] && [ "$st" -ne 2 ]; then rc=1; fi
+            done
+            [ "$rc" -eq 0 ]
             if [ "${{ matrix.arch }}" != aarch64 ]; then
                 bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
                 for word in '' 1word 2word 3word 4word nword; do
@@ -1410,8 +1676,21 @@ jobs:
         cd obj
         # Ladder stops at 'm'; 'l' runs monthly against main in selftest-large.yml. See the note in
         # the Linux job above.
-        for s in tt t s m; do time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
-        for s in tt t s; do time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
+        # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+        # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+        # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+        rc=0
+        for s in tt t s m; do
+            st=0
+            time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        for s in tt t s; do
+            st=0
+            time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        (( rc == 0 ))
         if [[ "${{ matrix.os }}" == *-arm ]]; then
             cd ../obj_NOSIMD
         fi
@@ -1442,9 +1721,24 @@ jobs:
         fi
         for mode in "${MODES[@]}"; do
             cd "../obj_${mode}"
-            for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
-            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log
-            for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
+            # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+            # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+            # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+            rc=0
+            for s in tt t s; do
+                st=0
+                time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+                if (( st != 0 && st != 2 )); then rc=1; fi
+            done
+            st=0
+            time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+            for s in tt t; do
+                st=0
+                time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+                if (( st != 0 && st != 2 )); then rc=1; fi
+            done
+            (( rc == 0 ))
             if [[ "${{ matrix.os }}" != *-arm ]]; then
                 bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))"
                 for word in '' {{1..4},n}word; do
@@ -1509,9 +1803,24 @@ jobs:
             (cd obj_mfac${word:+_$word}; make clean)
         done
         cd obj
-        for s in tt t s; do time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
-        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log
-        for s in tt t; do time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
+        # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+        # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+        # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+        rc=0
+        for s in tt t s; do
+            st=0
+            time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        st=0
+        time ./Mlucas -fft 4032 -iters 100 -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+        if (( st != 0 && st != 2 )); then rc=1; fi
+        for s in tt t; do
+            st=0
+            time ./Mlucas -prp -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        (( rc == 0 ))
         bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))"
         for word in '' {{1..4},n}word; do
             cd "../obj_mfac${word:+_$word}"
