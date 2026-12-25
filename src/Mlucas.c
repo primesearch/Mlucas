@@ -2378,13 +2378,21 @@ READ_RESTART_FILE:
 
 	  #if USE_FFTLEN_REVERSION
 		/* If FFTlen was pvsly auto-increased due to ROE but latest interval clean and err-freq sufficiently low, revert
-		FFTlen to default. 2nd clause in the if() guards against doing this if the user has forced the larger FFT.
+		FFTlen to the length the run started at: the default, or a larger -fft_length the user forced. 2nd clause in
+		the if() guards against doing this if the user has forced the larger FFT.
 		Our criterion for such FFT-length reversion is
 			(64 * NERR_ROE)*ITERS_BETWEEN_CHECKPOINTS <= ihi ==> NERR_ROE <= ihi/ITERS_BETWEEN_CHECKPOINTS/64 ,
 		or in words "if cumulative count of worrisome ROEs <= 1 every 64th iteration interval, on average, revert".
+		A forced length counts only if the setup code above accepted it (same test as there: a Mersenne production run
+		ignores one more than 9/8 of the default). Reverting to the default instead took a run forced to 9K with an 8K
+		default down to 8K, below the length the user chose: after an ROE had moved it to 10K, or at the first checkpoint
+		if the .cfg file prefers a larger length than 9K, since this test also passes with NERR_ROE = 0:
 		*/
-		if(kblocks > get_default_fft_length(p) && kblocks > fft_length && (NERR_ROE<<6)*ITERS_BETWEEN_CHECKPOINTS <= ihi) {
-			kblocks = get_default_fft_length(p);	// Default FFT length in Kdoubles for this exponent
+		uint32 krev = get_default_fft_length(p);
+		if(fft_length > krev && !(!INTERACT && MODULUS_TYPE == MODULUS_TYPE_MERSENNE && 8*fft_length > 9*krev))
+			krev = fft_length;
+		if(kblocks > krev && kblocks > fft_length && (NERR_ROE<<6)*ITERS_BETWEEN_CHECKPOINTS <= ihi) {
+			kblocks = krev;	// Default FFT length in Kdoubles for this exponent, or the larger one the user forced
 			if(n > (kblocks << 10))		// We are already running at a larger-than-default FFT length
 				n = kblocks << 10;
 			USE_SHORT_CY_CHAIN = USE_SHORT_CY_CHAIN_MAX;
