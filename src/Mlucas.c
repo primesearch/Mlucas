@@ -1538,6 +1538,11 @@ READ_RESTART_FILE:
 				if(ierr == ERR_GERBICZ_CHECK) {
 					sprintf(cbuf,"Failed to correctly read last-good-Gerbicz-check data savefile!");
 					mlucas_fprint(cbuf,0); ASSERT(0,cbuf);
+				} else if(s2_continuation) {
+					// v21: The .s1 file has no secondary copy to fall back to, and READ_RESTART_FILE sets g_cstr to the
+					// .s1 name again, so going back there would read the same bad file again, forever:
+					snprintf(cbuf,sizeof(cbuf),"Failed to correctly read stage 1 savefile %s, which this stage 2 continuation run needs!",g_cstr);
+					mlucas_fprint(cbuf,0); ASSERT(0,cbuf);
 				} else if(g_cstr[0] != 'q') {
 					g_cstr[0] = 'q';	goto READ_RESTART_FILE;
 				} else {
@@ -1603,7 +1608,7 @@ READ_RESTART_FILE:
 			if(!convert_res_bytewise_FP((uint8 *)arrtmp, a, n, p)) {
 				snprintf(cbuf,sizeof(cbuf), "ERROR: convert_res_bytewise_FP Failed on primality-test residue read from savefile %s!\n",g_cstr);
 				mlucas_fprint(cbuf,0);
-				if(g_cstr[0] != 'q' && !(ierr == ERR_GERBICZ_CHECK)) {	// Secondary savefile only exists for regular checkpoint files
+				if(g_cstr[0] != 'q' && !(ierr == ERR_GERBICZ_CHECK || s2_continuation)) {	// Secondary savefile only exists for regular checkpoint files
 					g_cstr[0] = 'q';
 					goto READ_RESTART_FILE;
 				} else {
