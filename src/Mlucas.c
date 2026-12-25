@@ -2846,6 +2846,7 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 			snprintf(cbuf,sizeof(cbuf),"INFO: Unable to remove stage 2 savefile %s.\n",g_cstr);
 			mlucas_fprint(cbuf,1);
 		}
+		mlucas_discard_atomic(g_cstr,0x0);	// Cf. comment re. leftover scratch files below
 		if(!s2_continuation) {
 			strcpy(g_cstr, RESTARTFILE); strcat(g_cstr, ".s1");	// g_cstr = [p|f][expo].s1
 		}
@@ -2883,7 +2884,14 @@ PM1_STAGE2:	// Stage 2 invocation is several hundred lines below, but this needs
 	if(mlucas_remove(RESTARTFILE))
 		fprintf(stderr, "Unable to delete secondary restart file %s\n",RESTARTFILE);
 
+	/* v21: If the run was killed during a savefile write, the scratch file of that write is still there. The next write to
+	the same savefile reuses it, but if the killed write was the last one the run needed - e.g. that of the secondary
+	savefile at the end of p-1 stage 1 - there is no next one. So delete any such leftovers, now that the run is done: */
+	mlucas_discard_atomic(RESTARTFILE,0x0);
 	RESTARTFILE[0] = ((MODULUS_TYPE == MODULUS_TYPE_MERSENNE) ? 'p' : 'f');
+	mlucas_discard_atomic(RESTARTFILE,0x0);
+	strcpy(g_cstr, RESTARTFILE); strcat(g_cstr, ".G");
+	mlucas_discard_atomic(g_cstr,0x0);
 
 	/*...If in non-interactive (production) mode, delete the just-completed assignment from the workfile.
 	Do this by copying all the currently assigned exponents (except the first) from the workfile to a temporary file,
@@ -5638,25 +5646,26 @@ SAVEFILE_READ_DONE:
 }
 
 /* WRITE: Assumes the following:
-[1] a valid file pointer has been gotten via a call of the form fp = mlucas_fopen(RESTARTFILE,"wb");
+[1] a valid file pointer has been gotten via a call of the form fp = mlucas_fopen_atomic(fname,"wb"), with the same
+	fname as is passed here: a failed write deletes the scratch file which that call opened, then aborts;
 [2] any circular shift stored in the global RES_SHIFT has been removed in the preceding call to convert_res_FP_bytewise.
 v19: For PRP-tests, also write a second Gerbicz-check residue array [arr2] and associated S-H checksum triplet [i1,i2,i3]
 */
-void write_ppm1_residue(const uint32 nbytes, FILE *fp, const uint8 arr_tmp[], const uint64 Res64, const uint64 Res35m1, const uint64 Res36m1)
+void write_ppm1_residue(const char *fname, const uint32 nbytes, FILE *fp, const uint8 arr_tmp[], const uint64 Res64, const uint64 Res35m1, const uint64 Res36m1)
 {
 	const char func[] = "write_ppm1_residue";
 	uint32 i;
 	/* Write bytewise residue r... */
 	i = fwrite(arr_tmp, sizeof(char), nbytes, fp);
 	if(i != nbytes) {
-		fclose(fp); fp = 0x0;
+		mlucas_discard_atomic(fname,fp); fp = 0x0;	// Don't leave the partial scratch file on what may be a full disk
 		snprintf(cbuf,sizeof(cbuf),"%s: Error writing residue to restart file.\n",func);
 		mlucas_fprint(cbuf,0);	ASSERT(0,cbuf);
 	}
 	/* ...and checksums (Res64: 8 bytes, Res35m1 and Res36m1: 5 bytes each) - v21: check these writes
 	as well, since a savefile truncated here reads back as an older-format, i.e. valid, one: */
 	if(!write_savefile_field(fp,Res64,8) || !write_savefile_field(fp,Res35m1,5) || !write_savefile_field(fp,Res36m1,5)) {
-		fclose(fp); fp = 0x0;
+		mlucas_discard_atomic(fname,fp); fp = 0x0;
 		snprintf(cbuf,sizeof(cbuf),"%s: Error writing residue checksums to restart file.\n",func);
 		mlucas_fprint(cbuf,0);	ASSERT(0,cbuf);
 	}
@@ -5690,7 +5699,7 @@ void write_ppm1_savefiles(const char *fname, uint64 p, int n, FILE *fp, uint64 i
 		TRANSFORM_TYPE = RIGHT_ANGLE;
 	}
 
-	write_ppm1_residue(nbytes, fp, arr1, Res64,Res35m1,Res36m1);
+	write_ppm1_residue(fname, nbytes, fp, arr1, Res64,Res35m1,Res36m1);
 
 	// v18: FFT length in K (3 bytes), then circular-shift to apply to the residue read from the file (8 bytes):
 	i  = write_savefile_field(fp,kblocks  ,3);
@@ -5700,7 +5709,7 @@ void write_ppm1_savefiles(const char *fname, uint64 p, int n, FILE *fp, uint64 i
   // v19: For PRP-tests, also write a second Gerbicz-check residue array [arr2] and associated S-H checksum triplet [i1,i2,i3]:
   if(DO_GCHECK) {	// v21: Change to key off DO_GCHECK, to allow Fermat-mod Pepin-tests to use the Gerbicz check, too
 	if(!write_savefile_field(fp,PRP_BASE,4)) goto SAVEFILE_WRITE_ERR;
-	write_ppm1_residue(nbytes, fp, arr2, i1,i2,i3);
+	write_ppm1_residue(fname, nbytes, fp, arr2, i1,i2,i3);
 	// G-check residues all need to be clshifted by residue-shift count at the ITERS_BETWEEN_GCHECK_UPDATESth PRP-test iteration:
 	if(!write_savefile_field(fp,GCHECK_SHIFT,8)) goto SAVEFILE_WRITE_ERR;
   }
@@ -5714,7 +5723,7 @@ SAVEFILE_WRITE_ERR:	// v21: Formerly these writes were unchecked, so a full file
 	// the savefile - and, the secondary copy being written straight afterward from the same data, both
 	// copies alike. Abort here instead, at which point the *other* copy still holds the previous good
 	// checkpoint, exactly as already happens when the residue-body write above fails:
-	fclose(fp);
+	mlucas_discard_atomic(fname,fp);
 	snprintf(cbuf,sizeof(cbuf),"write_ppm1_savefiles: Error writing savefile %s - filesystem full? Aborting rather than leave a silently-truncated savefile.\n",fname);
 	mlucas_fprint(cbuf,0);	ASSERT(0,cbuf);
 }

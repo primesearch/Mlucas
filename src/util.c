@@ -9730,7 +9730,8 @@ FILE *mlucas_fopen(const char *path, const char *mode)
 staged in. Deliberately a fixed string rather than a mkstemp()-style random one: it keeps the
 scratch file next to its target in the same directory (a hard requirement, since rename() is only
 atomic *within* a filesystem), it is unique per target because savefile names already are, and a
-leftover from a previous crash is simply reused rather than accumulating as litter: */
+leftover from a previous crash is simply reused rather than accumulating as litter (and the end of the
+run deletes one which no later write reused): */
 #define SAVEFILE_TMP_SUFFIX	".new"
 
 /* MLUCAS_PATH-prefix [path] (+ optional [suffix]) into caller-supplied buffer [dest], which must
@@ -9822,7 +9823,8 @@ FILE *mlucas_fopen_atomic(const char *path, const char *mode)
 
 /* Abandon a crash-safe savefile write begun with mlucas_fopen_atomic(path,...): close the scratch
 file and delete it, leaving [path] untouched. For callers which discover partway through - or after
-finishing - that the data they staged is not fit to be published: */
+finishing - that the data they staged is not fit to be published. With [fp] null, just delete the
+scratch file which a killed run may have left behind, if there is one: */
 void mlucas_discard_atomic(const char *path, FILE *fp)
 {
 	char tmp_path[MLUCAS_PATH_BUFSIZE];
