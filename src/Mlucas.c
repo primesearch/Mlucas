@@ -271,6 +271,23 @@ uint64 PMAX;		/* maximum exponent allowed depends on max. FFT length allowed
 	}
 #endif
 
+/*
+End an interrupted self-test. v21: not with status 0, which read as a clean self-test to any caller
+gating on the exit status. End the way the signal's default action would have, so the parent sees
+"killed by SIGINT" etc. (shells report 128+signo, e.g. 130 for Ctrl-C, 143 for SIGTERM); Windows has no
+such convention, so there exit with 128+signo directly. A signal never recorded can only be a missing handler.
+*/
+static void selftest_end_on_signal(void)
+{
+	int signo = MLUCAS_INTERRUPT_SIGNO ? (int)MLUCAS_INTERRUPT_SIGNO : SIGINT;
+	fprintf(stderr, "Self-test interrupted by signal %d - not completed.\n", signo);
+#ifndef __MINGW32__
+	signal(signo, SIG_DFL);
+	raise(signo);
+#endif
+	exit(128 + signo);	// If the default action did not end the process
+}
+
 /****************/
 
 /*
@@ -2113,20 +2130,9 @@ READ_RESTART_FILE:
 			convert_res_FP_bytewise(b, (uint8 *)e_uint64_ptr, n, p, &i1,&i2,&i3);
 		}
 
-		// In interactive-timing-test (e.g. self-tests) mode, do immediate-exit-sans-savefile-write on signal.
-		// v21: not with status 0, which read as a clean self-test to any caller gating on the exit status.
-		// End the way the signal's default action would have, so the parent sees "killed by SIGINT" etc.
-		// (shells report 128+signo, e.g. 130 for Ctrl-C, 143 for SIGTERM); Windows has no such convention,
-		// so there exit with 128+signo directly. A signal never recorded can only be a missing handler:
-		if(INTERACT && (ierr == ERR_INTERRUPT)) {
-			int signo = MLUCAS_INTERRUPT_SIGNO ? (int)MLUCAS_INTERRUPT_SIGNO : SIGINT;
-			fprintf(stderr, "Self-test interrupted by signal %d - not completed.\n", signo);
-		#ifndef __MINGW32__
-			signal(signo, SIG_DFL);
-			raise(signo);
-		#endif
-			exit(128 + signo);	// If the default action did not end the process
-		}
+		// In interactive-timing-test (e.g. self-tests) mode, do immediate-exit-sans-savefile-write on signal:
+		if(INTERACT && (ierr == ERR_INTERRUPT))
+			selftest_end_on_signal();
 
 		// In non-interactive (production-run) mode, write a consistent savefile and exit gracefully on signal.
 		// This block runs on the main thread at a safe point: the inner mod-squaring loop exited cleanly
@@ -5220,6 +5226,10 @@ DONE:
 	with a known-marginal FFT length can accept 2 and still catch every wrong answer (1) and every
 	failed .cfg write (3), or gate on status 1 alone and still catch every wrong answer. */
 	if(selfTest) {
+		/* A signal is normally seen by the next mod-squaring call, but one that arrives after the last such call
+		has none left to see it, and the run would end with an ordinary status as if it had not been interrupted: */
+		if(!MLUCAS_KEEP_RUNNING)
+			selftest_end_on_signal();
 		/* Always print a one-glance summary, pass or fail. Without it the only record of a radix set
 		having been skipped is a line buried thousands of lines up in the log, which is how e.g. the
 		fact that a stock AVX2 build fails every radix set at 1K and 2K went unremarked. */
