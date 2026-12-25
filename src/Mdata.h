@@ -88,6 +88,9 @@ extern unsigned short FPU_64RND, FPU_64CHOP;
 
 /* Default length of character arrays used for I/O: */
 #define STR_MAX_LEN	1024
+/* Size of a JSON result line, as generate_JSON_report() formats it into g_cstr. A cofactor-PRP result needs about 1700:
+up to 10 known factors of up to 78 digits each on top of the 512-hexit res2048 and the other fields. */
+#define JSON_LINE_MAX	(STR_MAX_LEN*3)
 
 extern const char HOMEPAGE[];
 /*...program version with patch suffix - value set in Mlucas.c: */
@@ -232,7 +235,7 @@ extern char PSTRING[STR_MAX_LEN+1];	/* Number being tested in string form, typic
 #endif
 
 extern const int hex_chars[16];
-extern char cbuf[STR_MAX_LEN*3], g_cstr[STR_MAX_LEN];
+extern char cbuf[STR_MAX_LEN*3], g_cstr[JSON_LINE_MAX];
 extern char g_in_line[STR_MAX_LEN];
 extern char *char_addr;
 extern int char_offset;
