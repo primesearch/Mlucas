@@ -271,6 +271,23 @@ uint64 PMAX;		/* maximum exponent allowed depends on max. FFT length allowed
 	}
 #endif
 
+/*
+End an interrupted self-test. v21: not with status 0, which read as a clean self-test to any caller
+gating on the exit status. End the way the signal's default action would have, so the parent sees
+"killed by SIGINT" etc. (shells report 128+signo, e.g. 130 for Ctrl-C, 143 for SIGTERM); Windows has no
+such convention, so there exit with 128+signo directly. A signal never recorded can only be a missing handler.
+*/
+static void selftest_end_on_signal(void)
+{
+	int signo = MLUCAS_INTERRUPT_SIGNO ? (int)MLUCAS_INTERRUPT_SIGNO : SIGINT;
+	fprintf(stderr, "Self-test interrupted by signal %d - not completed.\n", signo);
+#ifndef __MINGW32__
+	signal(signo, SIG_DFL);
+	raise(signo);
+#endif
+	exit(128 + signo);	// If the default action did not end the process
+}
+
 /****************/
 
 /*
@@ -2115,7 +2132,7 @@ READ_RESTART_FILE:
 
 		// In interactive-timing-test (e.g. self-tests) mode, do immediate-exit-sans-savefile-write on signal:
 		if(INTERACT && (ierr == ERR_INTERRUPT))
-			exit(0);
+			selftest_end_on_signal();
 
 		// In non-interactive (production-run) mode, write a consistent savefile and exit gracefully on signal.
 		// This block runs on the main thread at a safe point: the inner mod-squaring loop exited cleanly
@@ -2430,8 +2447,37 @@ READ_RESTART_FILE:
 		/* MSVC/.NET incorrectly output these when using uint64 and %20" PRIu64 " format, so cast to double and print: */
 		fprintf(stderr, "Res mod 2^35 - 1 = %20.0f\n",(double)Res35m1);
 		fprintf(stderr, "Res mod 2^36 - 1 = %20.0f\n",(double)Res36m1);
-		/* If they are provided, check the Selfridge-Hurwitz residues. A mismatch of any of them fails the test,
-		so a later match must not clear resFlag: */
+
+		/* v21: Reference-free sanity check - an identically-zero residue is a hard failure here.
+		The roundoff-error check cannot see this: fracmax measures distance from the nearest integer,
+		and zero *is* an integer, so a run whose residue vector has been zeroed by a defective FFT or
+		carry routine reports AvgMaxErr = MaxErr = 0, i.e. the numerical-health signal reads perfect
+		precisely when the answer is entirely wrong. Nor do the Selfridge-Hurwitz comparisons below
+		catch it when *sh0 == 0, i.e. whenever this (FFT length, #iters) combination has no stored
+		reference - which is the case for every FFT length absent from the MersVec/MvecPRP/FermVec
+		tables, for all 42 reference-free rows of MvecPRP, and for the 10000-iter column of the 17
+		largest MersVec rows. In those cases the zero is silently *adopted* as the new reference.
+
+		Zero cannot be a legitimate result of anything reachable from here save one case: an LL test
+		run to exactly p-2 iterations on a prime M(p), which is the "M(p) is prime" verdict. That is
+		exempted below. Every other test type has a nonzero unit as its iterate - Pepin, PRP and p-1
+		stage 1 all compute s^e (mod N) for a seed s coprime to N - so zero is impossible, not merely
+		improbable. Testing all three SH residues rather than Res64 alone makes a false positive on a
+		genuinely-nonzero residue a ~2^-135 event.
+		This complements, and does not overlap, the production-run (!INTERACT) guard: that one aborts
+		a real assignment before it writes a savefile, this one fails a self-test case. */
+		if( !(Res64 | Res35m1 | Res36m1)
+		 && !(TEST_TYPE == TEST_TYPE_PRIMALITY && MODULUS_TYPE == MODULUS_TYPE_MERSENNE && (uint64)timing_test_iters == p-2ull) )
+		{
+			resFlag = 1;	/* False */
+			fprintf(stderr, "  ***   Residue is identically zero   ***\n");
+			fprintf(stderr, " This is not a possible result for this test type, and the roundoff-error check cannot\n");
+			fprintf(stderr, " detect it (it measures distance from the nearest integer, and zero is an integer).\n");
+		}
+
+		/* If they are provided, check the Selfridge-Hurwitz residues.
+		NB: each of the three checks below may only *set* resFlag, never clear it. Prior to v21 the
+		match arms did 'resFlag = 0', so a Res64 mismatch was erased by a subsequent Res35m1 match. */
 		if(sh0) {
 			if(*sh0 != 0) {
 				if (Res64 != *sh0) {
@@ -4082,6 +4128,7 @@ int 	main(int argc, char *argv[])
 	int		new_cfg = FALSE;
 	int		i,j, idum, nargs, scrnFlag, maxAllocSet = FALSE, nbufSet = FALSE;
 	int		start = -1, finish = -1, modType = 0, testType = 0, selfTest = 0, userSetExponent = 0, xNum = 0;
+	int		nSelfTestFlag = 0;
 #ifdef MULTITHREAD
 	// Vars for mgmt of mutually exclusive arg sets; 'core' is specifically for hwloc-including builds:
 	int		nthread = 0, cpu = 0, core = 0;
@@ -4096,6 +4143,20 @@ int 	main(int argc, char *argv[])
 	uint32 mvec_res_t_idx = 0;	/* Lookup index into the res_triplet table */
 	bool have_ref = FALSE;		/* Is there a reference residue for this iteration count? */
 	uint32 new_data;
+	/* v21: Self-test failure accounting. Prior to v21 the -s/-iters paths always returned 0, so no
+	caller - the CI self-test steps in particular - could tell a clean sweep from one in which every
+	radix set at an FFT length errored out. See the summary block at DONE: for the exit-code contract. */
+	uint32 nfail_wrong = 0;		/* #cases which returned a demonstrably wrong answer: a residue */
+								/* mismatch vs. the reference tables, an inter-radix-set consensus */
+								/* break, or an identically-zero residue */
+	uint32 nfail_unusable = 0;	/* #FFT lengths for which too few radix sets were usable to write */
+								/* a .cfg entry, i.e. lengths the self-test claimed but did not test */
+	uint32 ncase_pass = 0;		/* #(FFT length, radix set) cases which ran and gave the right answer */
+	uint32 ncase_unchecked = 0;	/* #cases which ran but had nothing to check their residue against: no */
+								/* stored reference, and no other radix set at that FFT length */
+	uint32 ncase_skip = 0;		/* #cases which did not run, or ran and gave the wrong answer */
+	uint32 nfail_cfg_write = 0;	/* #FFT lengths which passed but whose .cfg entry could not be written */
+	uint32 nfft_done = 0;		/* #FFT lengths for which a .cfg entry was written */
 	struct res_triplet new_res = {0ull,0ull,0ull};
 	struct testMers*MvecPtr = MersVec;	// Set this to point at either MersVec (the default) or MvecPRP, depending on test type
 
@@ -4169,6 +4230,11 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 		/* Mersenne self-test: requires a user-set exponent, FFT length or one of the supported -s arguments below: */
 		if(STREQ(stFlag, "-s"))
 		{
+			// Each -s argument overwrites start/finish, so a second one would silently discard the first:
+			if(nSelfTestFlag) {	// Bad user input: report it and exit cleanly, as for a bad -fft or -radset
+				fprintf(stderr,"ERROR: only one -s option may be given per run.\n");	exit(EXIT_FAILURE);
+			}
+			nSelfTestFlag = TRUE;
 			selfTest = TRUE;
 			snprintf(stFlag, sizeof(stFlag), "%s", next_arg_value(argv, &nargs, stFlag));
 			for(;;) {
@@ -4176,7 +4242,6 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 					start = 0; finish = numTeensy + numTiny + numSmall + numMedium + numLarge;
 					break;
 				}
-
 				finish = 0;
 
 				start = finish; finish += numTeensy;
@@ -4662,7 +4727,16 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 			for(j = 0; j < numTest; j++) {
 				if(i == MvecPtr[j].fftLength) break;
 			}
-			if(i != MvecPtr[j].fftLength) {
+			// v21: the not-found test used to be (i != MvecPtr[j].fftLength), which can never be true:
+			// on fall-through j == numTest, and MvecPtr[numTest] is the scratch slot into which the
+			// -fft argument was just copied, so MvecPtr[j].fftLength == i by construction. The effect
+			// was that this whole auto-pick-an-exponent branch was dead and `-fft L -iters N` for an L
+			// absent from the reference table exited with "nor user-supplied command-line exponent"
+			// instead of running - which is precisely why the 17 legal FFT lengths that have no table
+			// row (all the 31*2^k and 63*2^k ones) had never been self-tested by anybody. The
+			// equivalent loop ~30 lines above, in the ERR_RUN_SELFTEST_FORLENGTH handler, gets this
+			// right with (i == numTest); match it.
+			if(j == numTest) {
 				hi = (99*given_N_get_maxP(i<<10)/100) | 0x1;	// Make sure starting value is odd. v21: Cut to 99% of pmax_rec
 				lo = hi - 1000;	if(lo < PMIN) lo = PMIN;
 				for(expo = hi; expo >=lo; expo -= 2) {
@@ -4839,25 +4913,24 @@ TIMING_TEST_LOOP:
 				iters = 100;
 		}
 
-		// The reference triplets only cover 100, 1000 and 10000 iterations. For any other -iters
-		// value mvec_res_t_idx keeps its initial 0, so without this flag the run below would be
-		// compared against the 100-iteration reference and report a bogus Res64 Error:
-		have_ref = (iters == 100 || iters == 1000 || iters == 10000);
+		// The reference triplets only cover 100, 1000 and 10000 iterations, and MvecPRP[] holds base-3 PRP
+		// residues. For any other iteration count or PRP base the stored triplet is the answer to a different
+		// question, so do not compare against it: use the cross-radix-set consensus instead, as for a table
+		// row with no stored residues.
+		have_ref = (iters == 100 || iters == 1000 || iters == 10000) && !(testType == TEST_TYPE_PRP && PRP_BASE != 3);
 		if(have_ref) {
 			mvec_res_t_idx = NINT( log((double)iters)/log(10.) ) - 2;	/* log10(iters) - 2, use slower NINT rather than DNINT here since latter needs correct rounding mode */
 			ASSERT(mvec_res_t_idx < 3,"main: mvec_res_t_idx out of range!");
 			// Use empty-data-slot at top of MersVec[] or MvecPRP[], respectively, for primality & prp single-case tests:
 			if( (modType == MODULUS_TYPE_MERSENNE && MvecPtr[xNum].res_t[mvec_res_t_idx].sh0 == 0)
 			 || (modType == MODULUS_TYPE_FERMAT   && FermVec[xNum].res_t[mvec_res_t_idx].sh0 == 0) )
-			{	// New self-test residue being computed:
-				new_data = TRUE;
-				new_res.sh0 = new_res.sh1 = new_res.sh2 = 0ull;
-			}
-		} else {
-			// No reference residue exists for this iteration count, so treat it as new data: the radix
-			// sets are then held to the cross-radix-set consensus below. Otherwise every radix set that
-			// runs error-free would be counted as having passed without its residue ever being compared
-			// with any other, and the fastest could be written to the .cfg file whatever it computed:
+				have_ref = FALSE;
+		}
+		if(!have_ref) {
+			// No reference residue for this pass, so treat it as new data: the radix sets are then held to
+			// the cross-radix-set consensus below. Otherwise every radix set that runs error-free would be
+			// counted as having passed without its residue ever being compared with any other, and the
+			// fastest could be written to the .cfg file whatever it computed:
 			new_data = TRUE;
 			new_res.sh0 = new_res.sh1 = new_res.sh2 = 0ull;
 		}
@@ -4917,8 +4990,10 @@ TIMING_TEST_LOOP:
 				|| (iters == 10000 && MME >=0.4375 ) ) )
 			{
 				fprintf(stderr, "***** Excessive level of roundoff error detected - this radix set will not be used. *****\n");
-				if(radset >= 0)	// If user-specified radix set, do only that one:
-					goto DONE;
+				++ncase_skip;
+				if(radset >= 0) {	// If user-specified radix set, do only that one:
+					++nfail_unusable; goto DONE;
+				}
 				runtime = 0.0; ++radix_set; continue;
 			}
 			else if(retVal)	// Bzzzzzzzzzzzt!!! That answer is incorrect. The penalty is death:
@@ -4938,17 +5013,39 @@ TIMING_TEST_LOOP:
 						fprintf(stderr, "This radix set is not available in this build - skipping it (not counted as a failure).\n");
 				} else if( !userSetExponent && ((iters == 100) || (iters == 1000) || (iters == 10000)) )
 					fprintf(stderr, "Error detected - this radix set will not be used.\n");
-				if(radset >= 0)	// If user-specified radix set, do only that one:
+				// v21: A wrong *answer* (ERR_INCORRECT_RES64, which ernstMain also returns for an
+				// identically-zero residue) is categorically different from a radix set which merely
+				// declined to run - excessive ROE, a bad carry, an unsupported feature. The former is
+				// always a defect in the program under test; the latter can be a legitimate property
+				// of this build/host. Score them separately so callers can gate on the former alone.
+				++ncase_skip;
+				if((retVal & 0xff) == ERR_INCORRECT_RES64)
+					++nfail_wrong;
+				if(radset >= 0) {	// If user-specified radix set, do only that one:
+					if((retVal & 0xff) != ERR_INCORRECT_RES64) ++nfail_unusable;
 					goto DONE;
+				}
 				runtime = 0.0; ++radix_set; continue;
 			}
 			else if(radset >= 0)	// If user-specified radix set, do only that one:
 			{
+				// With no stored reference there is nothing to compare this one radix set's residue with:
+				if(new_data)
+					++ncase_unchecked;
+				else
+					++ncase_pass;
 				goto DONE;
 			}
 			else if(new_data)	// New self-test residues being computed - write to .cfg file if get a consensus value:
 			{
-				if(!new_res.sh0)	// First of the available radix sets:
+				// v21: the "have we anchored the consensus yet?" test used to be (!new_res.sh0), which
+				// conflates "no anchor yet" with "the anchor is 0". If the first radix set to get this
+				// far returned Res64 == 0 - the exact signature of the radix1008/4032 and AVX-512
+				// radix1024 silent-wrong-answer defects - the anchor stayed falsy, so *every* radix set
+				// re-took the "first" arm and was counted as having succeeded, whatever it computed,
+				// and a .cfg entry was written asserting a 0 consensus residue. Anchor on the count of
+				// radix sets which have reached this point instead, which cannot be spoofed by a value.
+				if(!nradix_set_succeed)	// First of the available radix sets:
 				{
 					new_res.sh0 = Res64  ;
 					new_res.sh1 = Res35m1;
@@ -4965,11 +5062,19 @@ TIMING_TEST_LOOP:
 				{
 					nradix_set_succeed++;
 				} else {
+					// Res64 is invariant under choice of radix set, so a mismatch here means one of the
+					// two radix sets is computing the wrong answer. With no stored reference we cannot
+					// say which, but we can say the build is broken - score it as a wrong answer.
+					fprintf(stderr, "  ***   Res64 disagrees with the consensus of the preceding radix set(s) at this FFT length   ***\n");
+					fprintf(stderr, " current   = %016" PRIX64 ", %11.0f, %11.0f\n", Res64      ,(double)Res35m1    ,(double)Res36m1    );
+					fprintf(stderr, " consensus = %016" PRIX64 ", %11.0f, %11.0f\n", new_res.sh0,(double)new_res.sh1,(double)new_res.sh2);
+					++nfail_wrong;	++ncase_skip;
 					runtime = 0.0; ++radix_set; continue;
 				}
 			} else {	// If not a new-data self-tests (i.e. it's a regular -s one), getting here means the current radset succeeded:
 				nradix_set_succeed++;
 			}
+			++ncase_pass;
 
 			/* 16 Dec 2007: Added the (runtime != 0) here to workaround the valid-timing-test-but-runtime = 0
 			issue on systems with round-to-nearest-second granularity of the clock() function: */
@@ -5004,10 +5109,16 @@ TIMING_TEST_LOOP:
 		// FFT length whose remaining radix sets all produce the correct residue. When every set was skipped the
 		// (radix_best < 0) test still catches the length, so no cfg entry gets written on a vacuous 0-of-0.
 		nradix_set_tried = radix_set - nradix_set_skipped;	// #radix-sets actually attempted by this build
+		// With no stored reference, a radix set is only checked by agreeing with another one. If just one
+		// got through, its residue was compared with nothing, so count it as run but not verified:
+		if(new_data && nradix_set_succeed == 1) {
+			--ncase_pass;	++ncase_unchecked;
+		}
 		if(radix_best < 0 || runtime_best == 0.0 || nradix_set_succeed < (nradix_set_tried+1)/2)
 		{
 			sprintf(cbuf, "WARNING: %d of %d radix-sets at FFT length %u K passed (%d skipped as unavailable in this build) - skipping it. PLEASE CHECK YOUR BUILD OPTIONS.\n",nradix_set_succeed,nradix_set_tried,iarg,nradix_set_skipped);
 			fprintf(stderr,"%s", cbuf);
+			++nfail_unusable;	// v21: this length was claimed by the self-test but not actually tested
 		}
 		/* If get a nonzero best-runtime, write the corresponding radix set index to the .cfg file: */
 		else
@@ -5022,49 +5133,64 @@ TIMING_TEST_LOOP:
 			tdiff = runtime_best/((double)iters*CLOCKS_PER_SEC);
 		#endif
 			fp = mlucas_fopen(CONFIGFILE,FILE_ACCESS_MODE);
-			if(!fp) {
-				sprintf(cbuf  , "INFO: Unable to open %s file in %s mode ... \n", CONFIGFILE, FILE_ACCESS_MODE);
-				fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf);
-			}
+			if(!fp) {	// E.g. a read-only file or directory: count it like a failed write rather than abort
+				fprintf(stderr, "ERROR: Unable to open %s in %s mode to write the entry for FFT length %u K.\n", CONFIGFILE, FILE_ACCESS_MODE, iarg);
+				++nfail_cfg_write;
+			} else {
 
-			/* Put code version on line 1.
-			Only want to do this once; subsequent mlucas_fopen/fprintf are in append mode:
-			*/
-			if(new_cfg && FILE_ACCESS_MODE[0] == FILE_ACCESS_WRITE) {
-				fprintf(fp, "%s\n", VERSION);
-				FILE_ACCESS_MODE[0]=FILE_ACCESS_APPEND;
-			}
+				/* Put code version on line 1.
+				Only want to do this once; subsequent mlucas_fopen/fprintf are in append mode:
+				*/
+				if(new_cfg && FILE_ACCESS_MODE[0] == FILE_ACCESS_WRITE) {
+					fprintf(fp, "%s\n", VERSION);
+					FILE_ACCESS_MODE[0]=FILE_ACCESS_APPEND;
+				}
 
-			/* Print per-iteration time in sec and best FFT radix set into comment field.
-			   Use fixed-width padded formats so #bytes per line is constant (needed to allow update mode).
+				/* Print per-iteration time in sec and best FFT radix set into comment field.
+				   Use fixed-width padded formats so #bytes per line is constant (needed to allow update mode).
 
-			   5/01/2007: eliminate the print of radix_best, since that makes things dependent on the tables
-			   in get_fft_radices() never changing - we only care about the actual *radices*, not the index into
-			   the get_fft_radices case{} selector which yields them.
-			*/
-			fprintf(fp, "%10d  msec/iter = %7.2f  ROE[avg,max] = [%10.9f, %10.9f]  radices = ", iarg, 1000*tdiff, roerr_avg, roerr_max);
-			/*
-				Double-check existence of, and print info about,
-				best radix set found for this FFT length:
-			*/
-			if(get_fft_radices(iarg, radix_best, &NRADICES, RADIX_VEC, 10) != 0) {
-				sprintf(cbuf  , "ERROR: alleged best-radix-set index %u is unsupported.\n",radix_best);
-				fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf);
-			}
-			/* Zero-pad the radices-printing to the full length of the RADIX_VEC array
-			so each line has same length (needed to allow update mode):
-			*/
-			for(i = 0; i < 10; i++){ fprintf(fp,"%3u",RADIX_VEC[i]); };
+				   5/01/2007: eliminate the print of radix_best, since that makes things dependent on the tables
+				   in get_fft_radices() never changing - we only care about the actual *radices*, not the index into
+				   the get_fft_radices case{} selector which yields them.
+				*/
+				fprintf(fp, "%10d  msec/iter = %7.2f  ROE[avg,max] = [%10.9f, %10.9f]  radices = ", iarg, 1000*tdiff, roerr_avg, roerr_max);
+				/*
+					Double-check existence of, and print info about,
+					best radix set found for this FFT length:
+				*/
+				if(get_fft_radices(iarg, radix_best, &NRADICES, RADIX_VEC, 10) != 0) {
+					sprintf(cbuf  , "ERROR: alleged best-radix-set index %u is unsupported.\n",radix_best);
+					fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf);
+				}
+				/* Zero-pad the radices-printing to the full length of the RADIX_VEC array
+				so each line has same length (needed to allow update mode):
+				*/
+				for(i = 0; i < 10; i++){ fprintf(fp,"%3u",RADIX_VEC[i]); };
 
-			/* If it's a new self-test residue being computed, add the SH residues to the .cfg file line */
-			if(new_data)
-				fprintf(fp, "\tp = %s: %d-iter Res mod 2^64, 2^35-1, 2^36-1 = %016" PRIX64 ", %11.0f, %11.0f",ESTRING,iters,new_res.sh0,(double)new_res.sh1,(double)new_res.sh2);
+				/* If it's a new self-test residue being computed, add the SH residues to the .cfg file line */
+				if(new_data)
+					fprintf(fp, "\tp = %s: %d-iter Res mod 2^64, 2^35-1, 2^36-1 = %016" PRIX64 ", %11.0f, %11.0f",ESTRING,iters,new_res.sh0,(double)new_res.sh1,(double)new_res.sh2);
 
-			fprintf(fp,"\n");
-			fclose(fp); fp = 0x0;
+				fprintf(fp,"\n");
+				/* Count the entry only once it is known to be written: a failed fprintf() only sets the stream's
+				sticky error flag, and a failed fclose() means buffered data was dropped (e.g. a full disk): */
+				i = ferror(fp);
+				if(fclose(fp)) i = 1;
+				fp = 0x0;
+				if(i) {
+					fprintf(stderr, "ERROR: Unable to write the entry for FFT length %u K to %s.\n", iarg, CONFIGFILE);
+					++nfail_cfg_write;
+				} else
+					++nfft_done;
+			}	// fp opened
 
 			/* if just adding entry for a single FFT length needed for current exponent, return to here: */
 			if (quick_self_test) {
+				/* Without the entry, going back would find it missing and rerun this quick self-test forever: */
+				if(nfail_cfg_write) {
+					fprintf(stderr, "ERROR: The run needs a %s entry for FFT length %u K and none could be written - stopping.\n", CONFIGFILE, iarg);
+					return nfail_wrong ? 1 : 3;	// Same precedence as the summary below: a wrong answer outranks a failed write
+				}
 				quick_self_test = selfTest = 0; start = numTest; finish = start+1;
 				goto ERNST_MAIN;
 			}
@@ -5074,6 +5200,61 @@ TIMING_TEST_LOOP:
 	}
 
 DONE:
+	/* v21: Self-test exit-code contract. Before this, main() returned 0 unconditionally from here,
+	including after printing "WARNING: 0 of N radix-sets at FFT length L K passed - PLEASE CHECK YOUR
+	BUILD OPTIONS" - so no script or CI step invoking `Mlucas -s <tier>` could distinguish a clean
+	sweep from a build in which nothing at all worked. The diagnosis was being printed and discarded.
+
+		0 - clean: every radix set tried either matched its reference / the cross-radix-set consensus,
+			or was skipped for a reason that does not impugn the answer (excessive ROE, unsupported
+			feature, bad carry), and every FFT length in the requested range yielded a .cfg entry. A case
+			with nothing to check its residue against (no stored reference, and no other radix set at that
+			FFT length) is not known to be wrong either, so it does not fail the run, but the summary lists
+			it as not verified rather than as having given the expected residue.
+		1 - at least one case returned a WRONG ANSWER: a residue mismatch against the built-in
+			reference tables, a disagreement between radix sets at the same FFT length (Res64 is
+			invariant under choice of radix set, so a disagreement is a defect by construction), or an
+			identically-zero residue. This is never a legitimate outcome and always indicates a bug in
+			the program, the compiler, or the hardware.
+		2 - no wrong answers, but at least one FFT length in the requested range had too few usable
+			radix sets to write a .cfg entry, i.e. the self-test silently did not test what it claimed.
+		3 - no wrong answers, but at least one FFT length passed and its .cfg entry could not be opened or
+			written (e.g. a full disk or a read-only file). This says something about the host, not the
+			build, so it is kept apart from 2; it takes precedence over 2 and gives way to 1. A run that
+			needed a quick self-test for its FFT length also stops with 3 (or 1) when that entry cannot be written,
+			since without it the run would only find the entry missing and repeat the self-test.
+
+	Callers wanting the strongest gate should treat any nonzero status as failure; callers on a host
+	with a known-marginal FFT length can accept 2 and still catch every wrong answer (1) and every
+	failed .cfg write (3), or gate on status 1 alone and still catch every wrong answer. */
+	if(selfTest) {
+		/* A signal is normally seen by the next mod-squaring call, but one that arrives after the last such call
+		has none left to see it, and the run would end with an ordinary status as if it had not been interrupted: */
+		if(!MLUCAS_KEEP_RUNNING)
+			selftest_end_on_signal();
+		/* Always print a one-glance summary, pass or fail. Without it the only record of a radix set
+		having been skipped is a line buried thousands of lines up in the log, which is how e.g. the
+		fact that a stock AVX2 build fails every radix set at 1K and 2K went unremarked. */
+		fprintf(stderr, "\n  Self-test summary: %u of %u (FFT length, radix set) case(s) ran and gave the expected residue;\n",
+			ncase_pass,ncase_pass+ncase_unchecked+ncase_skip);
+		if(ncase_unchecked)
+			fprintf(stderr, "  %u case(s) ran with no reference residue and no other radix set to check against - NOT verified;\n",ncase_unchecked);
+		fprintf(stderr, "  %u case(s) did not (excessive roundoff error, carry/assert failure, or a wrong residue);\n",ncase_skip);
+		fprintf(stderr, "  %u FFT length(s) got a .cfg entry, %u had too few usable radix sets and were NOT tested.\n",nfft_done,nfail_unusable);
+		if(nfail_cfg_write)
+			fprintf(stderr, "  %u FFT length(s) passed, but their .cfg entry could not be written.\n",nfail_cfg_write);
+		if(nfail_wrong | nfail_unusable | nfail_cfg_write) {
+			fprintf(stderr, "\n  Self-test FAILED:\n");
+			if(nfail_wrong)
+				fprintf(stderr, "    %u case(s) returned a wrong answer (residue mismatch, radix-set disagreement or zero residue).\n",nfail_wrong);
+			if(nfail_unusable)
+				fprintf(stderr, "    %u FFT length(s) had too few usable radix sets and were skipped - they were NOT tested.\n",nfail_unusable);
+			if(nfail_cfg_write)
+				fprintf(stderr, "    %u FFT length(s) passed, but writing their .cfg entry failed.\n",nfail_cfg_write);
+			fprintf(stderr, "\n  Done ...\n\n");
+			return nfail_wrong ? 1 : (nfail_cfg_write ? 3 : 2);
+		}
+	}
 	fprintf(stderr, "\n  Done ...\n\n");
 	return(0);
 }
