@@ -164,6 +164,11 @@ uint32 PM1_S2_NBUF = 0;	// # of floating-double residue-length memblocks availab
 // Allow Stage 2 bounds to be > 2^32; B2_start defaults to B1, but can be set > B1 to allow for arbitrary Stage 2 prime intervals:
 uint32 B1 = 0;
 uint64 B2 = 0ull, B2_start = 0ull;
+// Stage bounds given on the command line via -b1/-b2/-b2_start. ernstMain() zeroes B1/B2/B2_start at the start of
+// every assignment, so that one workfile entry's bounds cannot leak into the next; a command-line p-1 run, which has
+// no workfile entry to re-read them from, restores them from these copies instead:
+static uint32 CMDLINE_B1 = 0;
+static uint64 CMDLINE_B2 = 0ull, CMDLINE_B2_START = 0ull;
 // Bit-depth of TF done on a given exponent. This is currently only used for auto-setting p-1 bounds:
 uint32 TF_BITS = 0;
 
@@ -440,6 +445,7 @@ uint32	ernstMain
 */
 	/*clock_t clock1, clock2;	Moved these to [mers|fermat]_mod_square.c */
 	double tdiff,tdif2;
+	double pm1_ame_sum = 0.0, pm1_mme_max = 0.0, pm1_tdiff_sum = 0.0;	// Command-line p-1: totals over the stage 1 intervals before the last
   #define SIZE 256
 	time_t calendar_time;
 	struct tm *local_time, *gm_time;
@@ -1084,7 +1090,12 @@ with the default #threads = 1 and affinity set to logical core 0, unless user ov
 		else if(TEST_TYPE == TEST_TYPE_PM1)	/* P-1 factoring attempt */
 		{
 			ASSERT(nbits_in_p <= MAX_PRIMALITY_TEST_BITS, "Inputs this large only permitted for trial-factoring.");
-			pm1_check_bounds();
+			// The per-assignment reset at RANGE_BEG cleared the bounds main() parsed from -b1/-b2/-b2_start; restore them:
+			// Don't run pm1_check_bounds() on them here: the stage 1 setup below does, and it is not idempotent - with b2 < b1
+			// (no stage 2) it sets B2_start = B1 > B2, which a second check rejects:
+			B1 = CMDLINE_B1; B2 = CMDLINE_B2; B2_start = CMDLINE_B2_START;
+			if(B2 > B1)
+				fprintf(stderr,"INFO: A command-line p-1 run does Stage 1 only; ignoring b2 = %" PRIu64 ". Stage 2 needs a Pminus1= entry in the %s file.\n",B2,WORKFILE);
 			// Proper setting of timing_test_iters in this case needs us to compute the stage 1 prime-powers product:
 			// Compute stage 1 prime-powers product, store in PM1_S1_PRODUCT and store #bits of same in PM1_S1_PROD_BITS:
 			s1p_alloc = compute_pm1_s1_product(p);
@@ -1653,7 +1664,12 @@ READ_RESTART_FILE:
 	if(!restart) {
 		/*...set initial iteration loop parameters...	*/
 		ilo = 0;
-		if(INTERACT)
+		// A p-1 stage 1 interval must not exceed ITERS_BETWEEN_CHECKPOINTS: the loop below copies only that many bits of the
+		// stage 1 prime-powers product into BASE_MULTIPLIER_BITS per interval, and the carry step reads bit (iter-1) % ITERS_BETWEEN_CHECKPOINTS.
+		// A command-line p-1 run is INTERACT, and its timing_test_iters is the full product bit length, which is normally larger:
+		if(INTERACT && TEST_TYPE == TEST_TYPE_PM1)
+			ihi = MIN(timing_test_iters, (uint32)ITERS_BETWEEN_CHECKPOINTS);
+		else if(INTERACT)
 			ihi = timing_test_iters;
 		else
 			ihi = ITERS_BETWEEN_CHECKPOINTS;
@@ -2304,6 +2320,10 @@ READ_RESTART_FILE:
 			}
 		}
 
+		// A self-test (INTERACT) run only gets here between intervals of a multi-interval command-line p-1 stage 1. Don't write
+		// savefiles for it: nothing reads them back, and they would clobber those of a production run of the same exponent:
+		if(INTERACT) goto SKIP_SAVEFILE_WRITES;
+
 		/* Make sure we start with primary restart file: */
 		RESTARTFILE[0] = ((MODULUS_TYPE == MODULUS_TYPE_MERSENNE) ? 'p' : 'f');
 
@@ -2366,6 +2386,7 @@ READ_RESTART_FILE:
 			}	// ihi a multiple of ITERS_BETWEEN_GCHECKS?
 		}
 
+	SKIP_SAVEFILE_WRITES:
 		if(ierr == ERR_INTERRUPT) exit(0);
 
 		// For Fermats and cofactor-PRP tests of either modulus type, exit only after writing final-residue checkpoint file:
@@ -2394,6 +2415,11 @@ READ_RESTART_FILE:
 			goto SETUP_FFT;
 		}
 	  #endif
+		// A command-line p-1 stage 1 runs as several intervals, and each one resets AME, MME and tdiff. Carry this interval's
+		// into whole-run totals, which the summary below adds the final interval's to:
+		if(INTERACT && TEST_TYPE == TEST_TYPE_PM1) {
+			pm1_ame_sum += AME;	pm1_mme_max = MAX(pm1_mme_max, MME);	pm1_tdiff_sum += tdiff;
+		}
 		/*...reset loop parameters and begin next iteration cycle...	*/
 		ilo = ihi;
 		ihi = ilo+ITERS_BETWEEN_CHECKPOINTS;
@@ -2406,6 +2432,9 @@ READ_RESTART_FILE:
 	}
 
 	/*...For timing tests, print timing and 64-bit residue and return timing via arglist runtime ptr...	*/
+	if(INTERACT && TEST_TYPE == TEST_TYPE_PM1) {	// Whole-run totals, not just the final stage 1 interval's
+		AME += pm1_ame_sum;	MME = MAX(MME, pm1_mme_max);	tdiff += pm1_tdiff_sum;
+	}
 	*runtime = tdiff;
 
 	/* If Selftest mode... */
@@ -2467,6 +2496,13 @@ READ_RESTART_FILE:
 		}
 		/*...print runtime in hh:mm:ss format.	*/
 		fprintf(stderr, "Clocks =%s\n",get_time_str(tdiff) );
+		// Command-line p-1: take the Stage 1 GCD, as the workfile-driven path does below, so a factor gets reported:
+		if(TEST_TYPE == TEST_TYPE_PM1) {
+			j = (p+63+(MODULUS_TYPE == MODULUS_TYPE_FERMAT))>>6; arrtmp[j-1] = 0ull;
+			convert_res_FP_bytewise(a,(uint8 *)arrtmp,n,p,0x0,0x0,0x0);
+			mi64_sub_scalar(arrtmp,1ull, arrtmp,j);	// S1 GCD needs residue-1; borrow across limbs, since the low one can be 0
+			gcd(1,p,arrtmp,0x0,j,gcd_str);
+		}
 		/*exit(EXIT_SUCCESS);*/
  		return(resFlag);
 	}	/* endif(INTERACT) */
@@ -4514,6 +4550,7 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 	// Nov 2020: Sanity-check any p-1 bounds:
 	if(testType == TEST_TYPE_PM1) {
 		ASSERT((modType == MODULUS_TYPE_MERSENNE || modType == MODULUS_TYPE_FERMAT) && userSetExponent, "P-1 in command-line mode requires a Mersenne or Fermat-number modulus to be specified via '-m [int]' or '-f [int]'.");
+		CMDLINE_B1 = B1; CMDLINE_B2 = B2; CMDLINE_B2_START = B2_start;	// Save as given, before pm1_check_bounds() adjusts them
 		pm1_check_bounds();
 	}
 
@@ -4575,8 +4612,9 @@ just below the upper limit for each FFT lengh in some subrange of the self-tests
 	// A Fermat residue does not depend on the FFT length, so for Fermat numbers matching the index is enough:
 	// copy that entry's reference residues into the user slot, which keeps the user's FFT length. The table
 	// only has Pepin-test residues for 100, 1000 and 10000 iterations, so any other -iters count (with no -iters,
-	// the default set below, before the timing-test loop) and any other test type are left unchecked:
-	if(selfTest && userSetExponent) {
+	// the default set below, before the timing-test loop) and any other test type are left unchecked.
+	// Not for p-1, whose stage 1 residue has nothing in common with the tabulated primality-test ones:
+	if(selfTest && userSetExponent && testType != TEST_TYPE_PM1) {
 		if(modType == MODULUS_TYPE_FERMAT) {
 			j = iters ? iters : (NTHREADS > 4 ? 1000 : 100);	// Same default as at the top of the timing-test loop
 			for(i = 0; i < numFerm; i++) {
@@ -4942,7 +4980,10 @@ TIMING_TEST_LOOP:
 					goto DONE;
 				runtime = 0.0; ++radix_set; continue;
 			}
-			else if(radset >= 0)	// If user-specified radix set, do only that one:
+			// If user-specified radix set, do only that one. Likewise stop at the first radix set to complete a command-line
+			// p-1 run: its stage 1 and GCD have been done, there is no reference residue to compare against and nothing goes
+			// into the cfg file, so running the remaining radix sets would only repeat the whole computation for each of them:
+			else if(radset >= 0 || testType == TEST_TYPE_PM1)
 			{
 				goto DONE;
 			}
@@ -4998,13 +5039,22 @@ TIMING_TEST_LOOP:
 			++radix_set;
 		}
 
-		// If get no successful reference-Res64-matching results, or less than half of results @this FFT length match, skip it:
-		// The denominator counts only the radix sets this build can actually run: ones which self-rejected with
+		// The denominator below counts only the radix sets this build can actually run: ones which self-rejected with
 		// ERR_RADIX0_UNAVAILABLE are unimplemented here, not wrong, so counting them as failures would discard an
 		// FFT length whose remaining radix sets all produce the correct residue. When every set was skipped the
 		// (radix_best < 0) test still catches the length, so no cfg entry gets written on a vacuous 0-of-0.
 		nradix_set_tried = radix_set - nradix_set_skipped;	// #radix-sets actually attempted by this build
-		if(radix_best < 0 || runtime_best == 0.0 || nradix_set_succeed < (nradix_set_tried+1)/2)
+		// A command-line p-1 run is not a timing test: its residue is a stage 1 one, and its runtime covers PM1_S1_PROD_BITS
+		// iterations rather than iters, so neither belongs in the cfg file:
+		if(testType == TEST_TYPE_PM1) {
+			// Nothing to record. A radix set that completes the run ends the loop above, so getting here means none did:
+			if(radix_best < 0) {
+				sprintf(cbuf, "WARNING: none of the %d radix-sets tried at FFT length %u K completed this p-1 run (%d skipped as unavailable in this build). PLEASE CHECK YOUR BUILD OPTIONS.\n",nradix_set_tried,iarg,nradix_set_skipped);
+				fprintf(stderr,"%s", cbuf);
+			}
+		}
+		// If get no successful reference-Res64-matching results, or less than half of results @this FFT length match, skip it:
+		else if(radix_best < 0 || runtime_best == 0.0 || nradix_set_succeed < (nradix_set_tried+1)/2)
 		{
 			sprintf(cbuf, "WARNING: %d of %d radix-sets at FFT length %u K passed (%d skipped as unavailable in this build) - skipping it. PLEASE CHECK YOUR BUILD OPTIONS.\n",nradix_set_succeed,nradix_set_tried,iarg,nradix_set_skipped);
 			fprintf(stderr,"%s", cbuf);
@@ -6708,7 +6758,7 @@ uint32 gcd(uint32 stage, uint64 p, uint64 *vec1, uint64 *vec2, uint32 nlimb, cha
 	mpz_t gmp_arr1, gmp_arr2, gmp_one, gmp_d, gmp_r, gmp_q;
 	mp_bitcnt_t gmp_exp;
 	size_t gmp_size, sz1,sz2;
-	uint32 i, retval = 0;
+	uint32 i, retval = 0, gcd_is_modulus = FALSE;
 	double tdiff = 0.0, clock1, clock2;
 	clock1 = getRealTime();
 	ASSERT(vec1 != 0x0, "Null-pointer vec1 input to GCD()!");
@@ -6751,6 +6801,14 @@ uint32 gcd(uint32 stage, uint64 p, uint64 *vec1, uint64 *vec2, uint32 nlimb, cha
 	gmp_size = mpz_sizeinbase(gmp_arr1,2);
 	if(gmp_size < 2)
 		goto gcd_return;	// GCD = 0 or 1
+	// A GCD equal to the modulus itself, with no known factor to divide out of it, means every prime factor turned up at
+	// once - e.g. a stage 1 residue of exactly 1, so that residue - 1 = 0. That is no proper factor, so don't report the
+	// modulus as one (nor, for a large one, trip the digit-count check below). If known factors did divide it, what is
+	// left is a genuine new factor, and is reported as usual:
+	if(p && !mpz_cmp(gmp_arr1, gmp_arr2)) {
+		gcd_is_modulus = TRUE;
+		goto gcd_return;
+	}
 	// Now the base-10 digit count:
 	gmp_size = mpz_sizeinbase(gmp_arr1,10);
 	// Anything >= 900 digits (~90% the value of our STR_MAX_LEN dimensioning of I/O strings) treated as suspect:
@@ -6771,7 +6829,10 @@ gcd_return:
 		gmp_snprintf(cbuf,sizeof(cbuf),"Found %u-digit factor in Stage %u: %s\n",gmp_size,stage,gcd_str);
 	} else {	// Caller can use either return value or empty gcd_str as proxy for "no factor found"
 		gcd_str[0] = '\0';
-		gmp_snprintf(cbuf,sizeof(cbuf),"Stage %u: No factor found.\n",stage);
+		if(gcd_is_modulus)
+			snprintf(cbuf,sizeof(cbuf),"Stage %u: GCD is the modulus itself, i.e. all its prime factors were found at once: no proper factor.\n",stage);
+		else
+			gmp_snprintf(cbuf,sizeof(cbuf),"Stage %u: No factor found.\n",stage);
 	}
 	mlucas_fprint(cbuf,1);
 	clock2 = getRealTime(); tdiff = clock2 - clock1;
