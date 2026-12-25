@@ -612,18 +612,18 @@ int main(int argc, char *argv[])
 	#define TRYQ	1
   #endif
 
+	/* USE_FLOAT is the builder's choice on every target, AVX-512 included. This used to define it for
+	every AVX-512 build, after factor.h's checks, which made the integer routines unbuildable there
+	and, for P3WORD at TRYQ = 1, called twopmodq200_8WORD_qmmp(), which has never been written.
+	  TRYQ = 16 and above are the floating-double q16/q32/q64 routines (factor.h requires USE_FLOAT for
+	them). TRYQ = 8 has portable C routines for every word size with a batch arm, so it is not limited
+	to SSE2 or x86_64 asm builds: non-x86 targets, whose Mfactor builds are NOSIMD, can use it too. */
   #ifdef USE_AVX512
-	#ifndef USE_FLOAT
-		#warning USE_AVX512 only meaningful USE_FLOAT also defined at compile time - setting this #define.
-		#define USE_FLOAT
-	#endif
 	#define MAX_TRYQ	64
   #elif defined(USE_AVX)
 	#define MAX_TRYQ	16
-  #elif defined(USE_SSE2) || defined(X64_ASM)
-	#define MAX_TRYQ	 8
   #else
-	#define MAX_TRYQ	 4
+	#define MAX_TRYQ	 8
   #endif
 
   #if (TRYQ > MAX_TRYQ) && !defined(USE_ARM_V8_SIMD)	// Ignore on ARMv8, since no TF support there anyway
@@ -852,17 +852,17 @@ Others are optional and in some cases mutually exclusive:
 		/* Type of number to be trial-factored: */
 		else if(STREQ(stFlag, "-m"))	/* Mersenne */
 		{
-			strncpy(pstring, argv[nargs++], sizeof(pstring) - 1);
+			strncpy(pstring, next_arg_value(argv, &nargs, stFlag), sizeof(pstring) - 1);
 			MODULUS_TYPE = MODULUS_TYPE_MERSENNE;
 		}
 		else if(STREQ(stFlag, "-mm"))	/* Double-Mersenne */
 		{
-			strncpy(pstring, argv[nargs++], sizeof(pstring) - 1);
+			strncpy(pstring, next_arg_value(argv, &nargs, stFlag), sizeof(pstring) - 1);
 			MODULUS_TYPE = MODULUS_TYPE_MERSMERS;
 		}
 		else if(STREQ(stFlag, "-f"))	/* Fermat */
 		{
-			strncpy(pstring, argv[nargs++], sizeof(pstring) - 1);
+			strncpy(pstring, next_arg_value(argv, &nargs, stFlag), sizeof(pstring) - 1);
 			MODULUS_TYPE = MODULUS_TYPE_FERMAT;
 		}
 
@@ -874,8 +874,7 @@ Others are optional and in some cases mutually exclusive:
 				fprintf(stderr,"*** ERROR: If -kmin/kmax or -kplus used to set bounds for factoring, -bmin [and -bmax] disallowed.\n");
 				goto MFACTOR_HELP;
 			}
-			strncpy(stFlag, argv[nargs++], sizeof(stFlag) - 1);
-			bmin = convert_base10_char_double(stFlag);
+			bmin = parse_double_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		  #ifdef FAC_DEBUG
 			printf("bmin = %lf\n", bmin);
 		  #endif
@@ -887,8 +886,7 @@ Others are optional and in some cases mutually exclusive:
 				fprintf(stderr,"*** ERROR: If -kmin/kmax or -kplus used to set bounds for factoring, -bmax [and -bmin] disallowed.\n");
 				goto MFACTOR_HELP;
 			}
-			strncpy(stFlag, argv[nargs++], sizeof(stFlag) - 1);
-			bmax = convert_base10_char_double(stFlag);
+			bmax = parse_double_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		  #ifdef FAC_DEBUG
 			printf("bmax = %lf\n", bmax);
 		  #endif
@@ -902,8 +900,7 @@ Others are optional and in some cases mutually exclusive:
 				fprintf(stderr,"*** ERROR: If -bmin/bmax or -kplus used to set bounds for factoring, -kmin/kmax disallowed.\n");
 				goto MFACTOR_HELP;
 			}
-			strncpy(stFlag, argv[nargs++], sizeof(stFlag) - 1);
-			kmin = convert_base10_char_uint64(stFlag);
+			kmin = parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		}
 		else if(STREQ(stFlag, "-kmax"))
 		{
@@ -912,8 +909,7 @@ Others are optional and in some cases mutually exclusive:
 				fprintf(stderr,"*** ERROR: If -bmin/bmax or -kplus used to set bounds for factoring, -kmin/kmax disallowed.\n");
 				goto MFACTOR_HELP;
 			}
-			strncpy(stFlag, argv[nargs++], sizeof(stFlag) - 1);
-			kmax = convert_base10_char_uint64(stFlag);
+			kmax = parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		}
 
 		else if(STREQ(stFlag, "-kplus"))
@@ -923,21 +919,18 @@ Others are optional and in some cases mutually exclusive:
 				fprintf(stderr,"*** ERROR: If -bmin/bmax or -kmin/kmax used to set bounds for factoring, -kplus disallowed.\n");
 				goto MFACTOR_HELP;
 			}
-			strncpy(stFlag, argv[nargs++], sizeof(stFlag) - 1);
-			kplus = convert_base10_char_uint64(stFlag);
+			kplus = parse_uint64_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		}
 
 		/* Pass bounds: */
 		else if(STREQ(stFlag, "-passmin"))
 		{
-			strncpy(stFlag, argv[nargs++], sizeof(stFlag) - 1);
-			passmin = (uint32)convert_base10_char_uint64(stFlag);
+			passmin = parse_uint32_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 			ASSERT(passmin < TF_PASSES,"factor.c: passmin < TF_PASSES");
 		}
 		else if(STREQ(stFlag, "-passmax"))
 		{
-			strncpy(stFlag, argv[nargs++], sizeof(stFlag) - 1);
-			passmax = (uint32)convert_base10_char_uint64(stFlag);
+			passmax = parse_uint32_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 			ASSERT(passmax < TF_PASSES,"factor.c: passmax < TF_PASSES");
 			ASSERT(passmax >= passmin       ,"factor.c: passmax >= passmin");
 		}
@@ -945,12 +938,11 @@ Others are optional and in some cases mutually exclusive:
 		// Number of threads to use?
 		else if(STREQ(stFlag, "-nthread"))
 		{
-			strncpy(stFlag, argv[nargs++], sizeof(stFlag) - 1);
+			itmp = parse_uint32_arg(stFlag, next_arg_value(argv, &nargs, stFlag));
 		#ifndef MULTITHREAD
 			fprintf(stderr,"Multithreading not enabled; ignoring -nthread argument.\n");
 			NTHREADS = 1;
 		#else
-			itmp = (uint32)convert_base10_char_uint64(stFlag);
 			if(itmp > TF_PASSES) {
 				fprintf(stderr, "factor.c: Specifed #nthreads [%u] > TF_PASSES [%u] ... using just %u threads.\n",itmp,TF_PASSES,TF_PASSES);
 				NTHREADS = TF_PASSES;
@@ -1605,13 +1597,15 @@ printf("Allocated %u words in master template, %u in per-pass bit_map [%u x that
 				break;
 			}
 
-			/* Max sieving prime must be < smallest candidate factor of M(p) */
-		#ifdef P1WORD
-			if((curr_p+29) > two_p[0]) {
+			/* Max sieving prime must be < smallest candidate factor q = 2p+1 of M(p), else a factor q that is
+			itself one of the sieving primes gets cleared from the sieve along with its multiples and is never
+			tried. This applies to every build, not just P1WORD: the multiword builds also accept small p, and
+			use far more sieving primes. two_p has lenQ words; if 2p needs more than one of them it exceeds
+			every 32-bit sieving prime and there is nothing to cap: */
+			if(mi64_getlen(two_p, lenQ) <= 1 && (curr_p+29) > two_p[0]) {
 				nprime = i;
 				break;
 			}
-		#endif
 
 			/* Do a quick Fermat base-2 compositeness test before invoking the more expensive mod operations: */
 			itmp32 = twopmodq32_x8(curr_p, curr_p+ 2, curr_p+ 6, curr_p+ 8, curr_p+12, curr_p+18, curr_p+20, curr_p+26);
@@ -3577,7 +3571,7 @@ MFACTOR_HELP:
 
 						   #else
 
-							ASSERT(0ull == mi64_mul_scalar(two_p,k,(uint64*)&q192,lenQ), "2.k.p overflows!");
+							ASSERT(0ull == mi64_mul_scalar(two_p,k,q192.w,lenQ), "2.k.p overflows!");
 							q192.d0 += 1;	// No need to check for carry since 2.k.p even
 							p192.d0 = p[0]; p192.d1 = p[1]; p192.d2 = p[2];
 							t192 = twopmodq192(p192,q192);
@@ -3587,11 +3581,17 @@ MFACTOR_HELP:
 
 						  #elif(defined(P2WORD))
 
+						   #if USE_128x96 >= 1
+							/* The q < 2^96 tests below need this candidate's q, which nothing else on this path computes: */
+							ASSERT(0 == mi64_mul_scalar(two_p,k,q,lenQ), "2.k.p overflows!");
+							q[0] += 1;	// q = 2.k.p + 1; No need to check for carry since 2.k.p even
+						   #endif
 						   #if USE_128x96 == 1
-							/* Use strictly  96-bit routines: */
-							if(p[1] == 0 && (q[1] >> 32) == 0)
-								res = twopmodq96	(p[0],k);
-							else
+							/* Use strictly  96-bit routines. twopmodq96 returns the 96-bit residue, not a flag: */
+							if(p[1] == 0 && (q[1] >> 32) == 0) {
+								uint96 t96 = twopmodq96(p[0],k);
+								res = (t96.d1 == 0 && t96.d0 == 1);
+							} else
 						   #elif USE_128x96 == 2
 							/* Use hybrid 128_96-bit routines: */
 							if(p[1] == 0 && (q[1] >> 32) == 0)
@@ -3599,7 +3599,7 @@ MFACTOR_HELP:
 							else
 						   #endif
 							/* Use fully 128-bit routines: */
-							res = twopmodq128x2(p[0],k);
+							res = twopmodq128x2(p,k);
 
 						  #else
 
@@ -3628,8 +3628,9 @@ MFACTOR_HELP:
 								{
 									ASSERT(fbits_in_q < 96, "fbits_in_q exceeds allowable limit of 96!");
 								  #if USE_128x96 == 1
-									/* Use strictly  96-bit routines: */
-									res = twopmodq96	(p[0],k);
+									/* Use strictly  96-bit routines. twopmodq96 returns the 96-bit residue, not a flag: */
+									uint96 t96 = twopmodq96(p[0],k);
+									res = (t96.d1 == 0 && t96.d0 == 1);
 								  #elif USE_128x96 == 2
 									/* Use hybrid 128_96-bit routines: */
 									res = twopmodq128_96(p[0],k);
@@ -4378,7 +4379,7 @@ void	get_startval(
 	const uint64*two_p,	// Here, need the full multiword array (of which use just LSW if P!WORD def'd)
 	const uint32 lenQ,	// Manyword case ... note we supply max #words needed to hold factor candidates here, i.e. two_p occupies no more than that
 	const uint32 bit_len,
-	const uint32 interval_lo, const uint32 incr,
+	const uint64 interval_lo, const uint32 incr,
 	const uint32 nclear, const uint32 nprime, const uint32 p_last_small,
 	const uint8 *pdiff,
 	      uint32*startval
@@ -4483,7 +4484,10 @@ void	get_startval(
 			according to the number of times we'd need to run through the sieve
 			(starting with k = 0) to get to kmin: */
 			dstartval = (uint64)(i*curr_p - bit_len);
-			dstartval = (interval_lo*dstartval) % curr_p;
+			/* Reduce interval_lo (mod curr_p) *before* the multiply, as the comment above
+			specifies: dstartval <= curr_p and interval_lo%curr_p < curr_p, both < 2^32, so the
+			product stays < 2^64. Without the reduction a full-width interval_lo overflows here: */
+			dstartval = ((interval_lo % curr_p)*dstartval) % curr_p;
 			dstartval += startval[m];
 			if(dstartval >= curr_p)
 				startval[m] = dstartval - curr_p;

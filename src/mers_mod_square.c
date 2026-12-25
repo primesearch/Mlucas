@@ -245,8 +245,39 @@ The scratch array (2nd input argument) is only needed for data table initializat
 #endif
 
 	radix0 = RADIX_VEC[0];
-	nchunks = radix0>>1;
+	nchunks = (radix0+1)>>1;	// v21 bugfix: for ODD radix0 the number of independent work units is
+			// ceil(radix0/2), not floor: the last unit processes the final pair of data blocks (e.g. blocks
+			// {5,6} of the radix0 = 9 pairing {0,-},{1,2},{3,8},{4,7},{5,6}). The old radix0>>1 value meant
+			// that in threaded builds (task tid -> ii = 2*tid) the ii = radix0-1 chunk-pass simply never ran,
+			// leaving those blocks un-transformed and un-squared every iteration - i.e. all Mersenne runs with
+			// an odd leading radix silently computed garbage. (The serial fallback loop was correct.)
 	ASSERT(TRANSFORM_TYPE == REAL_WRAPPER, "mers_mod_square: Incorrect TRANSFORM_TYPE!");
+
+	#ifdef USE_AVX512
+	/* radix1008 (= 63*16) and radix4032 (= 63*64) have no AVX-512 Mersenne-mod carry:
+	radix{1008,4032}_main_carry_loop.h carry the '#warning No avx-512 mers-mod carry support yet!',
+	and under USE_AVX512 + Mersenne the carry step emits no code whatsoever.
+
+	Without this check the run still fails, but later and less clearly: the thread-local memcheck
+	in radix{1008,4032}_ditN_cy_dif1.c multiplies a Mersenne base by its inverse at half_arr offsets
+	+40/+56, which are only right for the 4-lane AVX data layout, so in an AVX-512 build it asserts.
+	radix960, which does have an AVX-512 Mersenne carry, has the same memcheck but skips it in AVX-512
+	builds with an empty '#ifdef USE_AVX512' arm. Do NOT give radix1008/4032 that empty arm while the
+	carry is still missing: that assert is all that would otherwise stop them, so removing it would
+	turn a loud failure into a silently wrong residue.
+
+	This check sits ahead of the first_entry logic, not inside the init block, so a rejected call leaves
+	the cached init state alone. Inside the init block it returned after first_entry had been cleared, the
+	index arrays freed and the radix set saved, so an identical repeat call (same p, n and radix set, once
+	an earlier call had completed the init at this n) skipped the init and ran on the freed tables.
+
+	Remove this check when the AVX-512 Mersenne carry is implemented, not before. */
+	if(radix0 == 1008 || radix0 == 4032)
+	{
+		sprintf(cbuf  ,"Leading radix %u has no AVX-512 Mersenne-mod carry implementation; Skipping this leading radix.\n", (uint32)radix0);
+		WARN(HERE, cbuf, "", 1); return(ERR_RADIX0_UNAVAILABLE);
+	}
+	#endif
 
 /*...initialize things upon first entry */
 
@@ -1380,7 +1411,7 @@ for(i=0; i < NRT; i++) {
 		// MAX_THREADS is the max. no. of threads we expect to be able to make use of, at 1 thread per core.
 		ASSERT(MAX_THREADS == get_num_cores(), "MAX_THREADS not set or incorrectly set!");
 
-		if(nchunks % NTHREADS != 0) fprintf(stderr,"%s: radix0/2 not exactly divisible by NTHREADS - This will hurt performance.\n",func);
+		if(nchunks % NTHREADS != 0) fprintf(stderr,"%s: leading radix %d gives %d parallel work units, not a multiple of NTHREADS = %d - This will hurt performance.\n",func,radix0,nchunks,NTHREADS);
 
 		pool_work_units = nchunks;
 		// Free any threadpool left over from a prior runlength/radix-set before creating the new one,
@@ -2273,6 +2304,13 @@ void mers_process_chunk(
 	for(j = 0; j < jhi; j++)
 	{
 		l = ii + j;
+		// v21 bugfix: for ODD radix0 the last chunk-pass (ii = radix0-1) has jhi = 2 because its DIF/DIT
+		// loops must process both blocks of the final block_index pair, but the wrapper/square step covers
+		// that entire pair via the single call for slot l = radix0-1 (one block via the j1-indices, its
+		// partner via the mirrored j2-indices). There is no state-slot l = radix0 - reading ws_*[radix0]
+		// would run off the end of those arrays - so skip the second wrapper call:
+		if(l >= radix0)
+			continue;
 
 		switch(RADIX_VEC[NRADICES-1])
 		{

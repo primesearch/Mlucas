@@ -49,15 +49,21 @@ jobs:
       run: |
         sudo apt-get update -y
         sudo apt-get install -y libhwloc-dev
+    - name: Before script
+      run: |
+        sed -i 's/^MIN=15/MIN=30/; s/^MAX=29/MAX=32/' config-fermat.sh
+        $CC --version
     - name: Build
       run: |
-        $CC --version
         bash -e -o pipefail -- makemake.sh use_hwloc
     - name: Self-test
       run: |
         set -x -o pipefail
         cd obj
         for s in l h; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        if [[ $HOSTTYPE != aarch64 ]]; then
+            bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
+        fi
     - uses: actions/upload-artifact@v7
       if: always()
       with:
@@ -66,6 +72,8 @@ jobs:
           obj/build.log
           obj/test.log
           obj/mlucas.cfg
+          obj/config-fermat.log
+          obj/fermat.cfg
         if-no-files-found: warn
 
   macOS:
@@ -85,15 +93,21 @@ jobs:
     - name: Install
       run: |
         brew install hwloc
+    - name: Before script
+      run: |
+        sed -i '' 's/^MIN=15/MIN=30/; s/^MAX=29/MAX=${{ endsWith(matrix.os, '-intel') && '32' || '30' }}/' config-fermat.sh
+        clang --version
     - name: Build
       run: |
-        clang --version
         bash -e -o pipefail -- makemake.sh use_hwloc
     - name: Self-test
       run: |
         set -x -o pipefail
         cd obj
         for s in l ${{ endsWith(matrix.os, '-intel') && 'h' || '' }}; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+        if [[ $HOSTTYPE != arm64 ]]; then
+            bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
+        fi
     - uses: actions/upload-artifact@v7
       if: always()
       with:
@@ -102,6 +116,8 @@ jobs:
           obj/build.log
           obj/test.log
           obj/mlucas.cfg
+          obj/config-fermat.log
+          obj/fermat.cfg
         if-no-files-found: warn
 
   Windows:
@@ -135,10 +151,14 @@ jobs:
       if: ${{ matrix.cc == 'clang' }}
       run: |
         pacman -S --noconfirm "${env:PACKAGE_PREFIX}clang"
+    - name: Before script
+      shell: bash
+      run: |
+        sed -i 's/^MIN=15/MIN=30/; s/^MAX=29/MAX=32/' config-fermat.sh
+        $CC --version
     - name: Build
       shell: bash
       run: |
-        $CC --version
         bash -e -o pipefail -- makemake.sh use_hwloc
     - name: Self-test
       shell: bash
@@ -146,6 +166,9 @@ jobs:
         set -x -o pipefail
         cd obj
         for s in l h; do time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
+        if [[ "${{ matrix.os }}" != *-arm ]]; then
+            bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))"
+        fi
     - uses: actions/upload-artifact@v7
       if: always()
       with:
@@ -154,6 +177,8 @@ jobs:
           obj/build.log
           obj/test.log
           obj/mlucas.cfg
+          obj/config-fermat.log
+          obj/fermat.cfg
         if-no-files-found: warn
 
   FreeBSD:
@@ -175,10 +200,12 @@ jobs:
           pkg install -y bash gmp hwloc2
         run: |
           set -ex -o pipefail
+          sed -i '' 's/^MIN=15/MIN=30/; s/^MAX=29/MAX=32/' config-fermat.sh
           $CC --version
           bash -e -o pipefail -- makemake.sh use_hwloc
           cd obj
           for s in l h; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+          bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
     - uses: actions/upload-artifact@v7
       if: always()
       with:
@@ -187,4 +214,6 @@ jobs:
           obj/build.log
           obj/test.log
           obj/mlucas.cfg
+          obj/config-fermat.log
+          obj/fermat.cfg
         if-no-files-found: warn
