@@ -5181,7 +5181,7 @@ TIMING_TEST_LOOP:
 				/* Without the entry, going back would find it missing and rerun this quick self-test forever: */
 				if(nfail_cfg_write) {
 					fprintf(stderr, "ERROR: The run needs a %s entry for FFT length %u K and none could be written - stopping.\n", CONFIGFILE, iarg);
-					return 3;
+					return nfail_wrong ? 1 : 3;	// Same precedence as the summary below: a wrong answer outranks a failed write
 				}
 				quick_self_test = selfTest = 0; start = numTest; finish = start+1;
 				goto ERNST_MAIN;
@@ -5213,7 +5213,7 @@ DONE:
 		3 - no wrong answers, but at least one FFT length passed and its .cfg entry could not be opened or
 			written (e.g. a full disk or a read-only file). This says something about the host, not the
 			build, so it is kept apart from 2; it takes precedence over 2 and gives way to 1. A run that
-			needed a quick self-test for its FFT length also stops with 3 when that entry cannot be written,
+			needed a quick self-test for its FFT length also stops with 3 (or 1) when that entry cannot be written,
 			since without it the run would only find the entry missing and repeat the self-test.
 
 	Callers wanting the strongest gate should treat any nonzero status as failure; callers on a host
