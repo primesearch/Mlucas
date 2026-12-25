@@ -5125,58 +5125,64 @@ TIMING_TEST_LOOP:
 			tdiff = runtime_best/((double)iters*CLOCKS_PER_SEC);
 		#endif
 			fp = mlucas_fopen(CONFIGFILE,FILE_ACCESS_MODE);
-			if(!fp) {
-				sprintf(cbuf  , "INFO: Unable to open %s file in %s mode ... \n", CONFIGFILE, FILE_ACCESS_MODE);
-				fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf);
-			}
-
-			/* Put code version on line 1.
-			Only want to do this once; subsequent mlucas_fopen/fprintf are in append mode:
-			*/
-			if(new_cfg && FILE_ACCESS_MODE[0] == FILE_ACCESS_WRITE) {
-				fprintf(fp, "%s\n", VERSION);
-				FILE_ACCESS_MODE[0]=FILE_ACCESS_APPEND;
-			}
-
-			/* Print per-iteration time in sec and best FFT radix set into comment field.
-			   Use fixed-width padded formats so #bytes per line is constant (needed to allow update mode).
-
-			   5/01/2007: eliminate the print of radix_best, since that makes things dependent on the tables
-			   in get_fft_radices() never changing - we only care about the actual *radices*, not the index into
-			   the get_fft_radices case{} selector which yields them.
-			*/
-			fprintf(fp, "%10d  msec/iter = %7.2f  ROE[avg,max] = [%10.9f, %10.9f]  radices = ", iarg, 1000*tdiff, roerr_avg, roerr_max);
-			/*
-				Double-check existence of, and print info about,
-				best radix set found for this FFT length:
-			*/
-			if(get_fft_radices(iarg, radix_best, &NRADICES, RADIX_VEC, 10) != 0) {
-				sprintf(cbuf  , "ERROR: alleged best-radix-set index %u is unsupported.\n",radix_best);
-				fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf);
-			}
-			/* Zero-pad the radices-printing to the full length of the RADIX_VEC array
-			so each line has same length (needed to allow update mode):
-			*/
-			for(i = 0; i < 10; i++){ fprintf(fp,"%3u",RADIX_VEC[i]); };
-
-			/* If it's a new self-test residue being computed, add the SH residues to the .cfg file line */
-			if(new_data)
-				fprintf(fp, "\tp = %s: %d-iter Res mod 2^64, 2^35-1, 2^36-1 = %016" PRIX64 ", %11.0f, %11.0f",ESTRING,iters,new_res.sh0,(double)new_res.sh1,(double)new_res.sh2);
-
-			fprintf(fp,"\n");
-			/* Count the entry only once it is known to be written: a failed fprintf() only sets the stream's
-			sticky error flag, and a failed fclose() means buffered data was dropped (e.g. a full disk): */
-			i = ferror(fp);
-			if(fclose(fp)) i = 1;
-			fp = 0x0;
-			if(i) {
-				fprintf(stderr, "ERROR: Unable to write the entry for FFT length %u K to %s.\n", iarg, CONFIGFILE);
+			if(!fp) {	// E.g. a read-only file or directory: count it like a failed write rather than abort
+				fprintf(stderr, "ERROR: Unable to open %s in %s mode to write the entry for FFT length %u K.\n", CONFIGFILE, FILE_ACCESS_MODE, iarg);
 				++nfail_cfg_write;
-			} else
-				++nfft_done;
+			} else {
+
+				/* Put code version on line 1.
+				Only want to do this once; subsequent mlucas_fopen/fprintf are in append mode:
+				*/
+				if(new_cfg && FILE_ACCESS_MODE[0] == FILE_ACCESS_WRITE) {
+					fprintf(fp, "%s\n", VERSION);
+					FILE_ACCESS_MODE[0]=FILE_ACCESS_APPEND;
+				}
+
+				/* Print per-iteration time in sec and best FFT radix set into comment field.
+				   Use fixed-width padded formats so #bytes per line is constant (needed to allow update mode).
+
+				   5/01/2007: eliminate the print of radix_best, since that makes things dependent on the tables
+				   in get_fft_radices() never changing - we only care about the actual *radices*, not the index into
+				   the get_fft_radices case{} selector which yields them.
+				*/
+				fprintf(fp, "%10d  msec/iter = %7.2f  ROE[avg,max] = [%10.9f, %10.9f]  radices = ", iarg, 1000*tdiff, roerr_avg, roerr_max);
+				/*
+					Double-check existence of, and print info about,
+					best radix set found for this FFT length:
+				*/
+				if(get_fft_radices(iarg, radix_best, &NRADICES, RADIX_VEC, 10) != 0) {
+					sprintf(cbuf  , "ERROR: alleged best-radix-set index %u is unsupported.\n",radix_best);
+					fprintf(stderr,"%s", cbuf);	ASSERT(0,cbuf);
+				}
+				/* Zero-pad the radices-printing to the full length of the RADIX_VEC array
+				so each line has same length (needed to allow update mode):
+				*/
+				for(i = 0; i < 10; i++){ fprintf(fp,"%3u",RADIX_VEC[i]); };
+
+				/* If it's a new self-test residue being computed, add the SH residues to the .cfg file line */
+				if(new_data)
+					fprintf(fp, "\tp = %s: %d-iter Res mod 2^64, 2^35-1, 2^36-1 = %016" PRIX64 ", %11.0f, %11.0f",ESTRING,iters,new_res.sh0,(double)new_res.sh1,(double)new_res.sh2);
+
+				fprintf(fp,"\n");
+				/* Count the entry only once it is known to be written: a failed fprintf() only sets the stream's
+				sticky error flag, and a failed fclose() means buffered data was dropped (e.g. a full disk): */
+				i = ferror(fp);
+				if(fclose(fp)) i = 1;
+				fp = 0x0;
+				if(i) {
+					fprintf(stderr, "ERROR: Unable to write the entry for FFT length %u K to %s.\n", iarg, CONFIGFILE);
+					++nfail_cfg_write;
+				} else
+					++nfft_done;
+			}	// fp opened
 
 			/* if just adding entry for a single FFT length needed for current exponent, return to here: */
 			if (quick_self_test) {
+				/* Without the entry, going back would find it missing and rerun this quick self-test forever: */
+				if(nfail_cfg_write) {
+					fprintf(stderr, "ERROR: The run needs a %s entry for FFT length %u K and none could be written - stopping.\n", CONFIGFILE, iarg);
+					return 3;
+				}
 				quick_self_test = selfTest = 0; start = numTest; finish = start+1;
 				goto ERNST_MAIN;
 			}
@@ -5203,11 +5209,16 @@ DONE:
 			identically-zero residue. This is never a legitimate outcome and always indicates a bug in
 			the program, the compiler, or the hardware.
 		2 - no wrong answers, but at least one FFT length in the requested range had too few usable
-			radix sets to write a .cfg entry, i.e. the self-test silently did not test what it claimed,
-			or passed but its .cfg entry could not be written (e.g. a full disk).
+			radix sets to write a .cfg entry, i.e. the self-test silently did not test what it claimed.
+		3 - no wrong answers, but at least one FFT length passed and its .cfg entry could not be opened or
+			written (e.g. a full disk or a read-only file). This says something about the host, not the
+			build, so it is kept apart from 2; it takes precedence over 2 and gives way to 1. A run that
+			needed a quick self-test for its FFT length also stops with 3 when that entry cannot be written,
+			since without it the run would only find the entry missing and repeat the self-test.
 
 	Callers wanting the strongest gate should treat any nonzero status as failure; callers on a host
-	with a known-marginal FFT length can gate on status 1 alone and still catch every wrong answer. */
+	with a known-marginal FFT length can accept 2 and still catch every wrong answer (1) and every
+	failed .cfg write (3), or gate on status 1 alone and still catch every wrong answer. */
 	if(selfTest) {
 		/* Always print a one-glance summary, pass or fail. Without it the only record of a radix set
 		having been skipped is a line buried thousands of lines up in the log, which is how e.g. the
@@ -5229,7 +5240,7 @@ DONE:
 			if(nfail_cfg_write)
 				fprintf(stderr, "    %u FFT length(s) passed, but writing their .cfg entry failed.\n",nfail_cfg_write);
 			fprintf(stderr, "\n  Done ...\n\n");
-			return nfail_wrong ? 1 : 2;
+			return nfail_wrong ? 1 : (nfail_cfg_write ? 3 : 2);
 		}
 	}
 	fprintf(stderr, "\n  Done ...\n\n");
