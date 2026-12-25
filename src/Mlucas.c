@@ -1264,7 +1264,7 @@ with the default #threads = 1 and affinity set to logical core 0, unless user ov
 			for(i = 0; i < k; i++) { itmp64 += rng_isaac_rand(); }	// Use rand() outout to increment itmp64, to eliminate "expression result unused" warns
 		#endif
 			for(i = 0; i < j; i++) { BASE_MULTIPLIER_BITS[i] = rng_isaac_rand(); }; i = ITERS_BETWEEN_CHECKPOINTS&63;	// i = #low bits used in high limb
-			printf("random-bit-array popcount = %u\n",mi64_popcount(BASE_MULTIPLIER_BITS,j) - popcount64(BASE_MULTIPLIER_BITS[j-1] >> i));
+			printf("random-bit-array popcount = %u\n",mi64_popcount(BASE_MULTIPLIER_BITS,j) - (i ? popcount64(BASE_MULTIPLIER_BITS[j-1] >> i) : 0));
 		}
 	}
 	else {
@@ -1871,7 +1871,9 @@ READ_RESTART_FILE:
 			i = (j+63)>>6; j &= 63;			// i = #limbs needed to hold current bit ilo:ihi-1 window; j = #low bits set in high uint64 of same
 			// Copy the needed limbs from arrtmp into BASE_MULTIPLIER_BITS...
 			mi64_shrl(PM1_S1_PRODUCT,BASE_MULTIPLIER_BITS, ilo - (ilo % ITERS_BETWEEN_CHECKPOINTS), k,i);
-			itmp64 = ~(-1ull << j); BASE_MULTIPLIER_BITS[i-1] &= itmp64;// ...and zero any excess bits at the high end.
+			// ...and zero any excess bits at the high end. j == 0 means the interval fills its high limb exactly
+			// (ITERS_BETWEEN_CHECKPOINTS a multiple of 64): nothing to zero, and ~(-1ull << 0) = 0 would clear the whole limb:
+			if(j) { itmp64 = ~(-1ull << j); BASE_MULTIPLIER_BITS[i-1] &= itmp64; }
 			for(i = 0, itmp64 = 0ull; i < s1p_alloc; i++) { itmp64 += PM1_S1_PRODUCT[i]; }
 			if(itmp64 != PM1_S1_PROD_RES64) {
 				snprintf(cbuf,sizeof(cbuf),"PM1_S1_PRODUCT (mod 2^64_ checksum mismatch! (Current[%" PRIu64 "] != Reference[%" PRIu64 "]). Aborting due to suspected data corruption.\n",itmp64,PM1_S1_PROD_RES64);
