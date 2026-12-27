@@ -2733,6 +2733,19 @@ uint64 given_N_get_maxP(uint32 N)
 
 	Wbits = 0.5*( Bmant - AsympConst - 0.5*(l2_N + l2l2_N) - 1.5*(l2lnln_N) );
 	maxExp2 = Wbits*N;
+#if defined(USE_SSE2) && !(defined(USE_AVX2) || defined(USE_ARM_V8_SIMD))
+	/* SSE2 and AVX builds use the low-mul Nussbaumer-style radix-7 and radix-11 DFTs (see e.g. radix56_ditN_cy_dif1.c
+	and radix44_ditN_cy_dif1.c), which have about twice the roundoff of the standard ones that scalar, AVX2 and ARMv8
+	builds use. Every radix set at an FFT length whose odd part has a factor 7 or 11 has one of those DFTs in its
+	leading radix (28, 56, 63, 224, 1008, 44, 176, 352, ...), and at the formula's maxP its roundoff is 25-35% above
+	the scalar build's. Measured over 11K-7168K, it is back to the scalar level at 98-99% of maxP, 97% at worst: */
+	uint32 Nodd = N >> trailz32(N);
+	/* Mersenne moduli only: Fermat-mod runs at those lengths are not affected the same way. With AVX, F25 at
+	1792K (97.05% of the formula maxP) has a maximum error of 0.25 over 1000 iterations, and F26 at 3584K
+	(98.5%) 0.34 over 100, so the cap would only move them to the slower 1920K and 3840K: */
+	if(MODULUS_TYPE != MODULUS_TYPE_FERMAT && (Nodd % 7 == 0 || Nodd % 11 == 0))
+		maxExp2 *= 0.97;
+#endif
 /*
 	fprintf(stderr,"N = %8u K  maxP = %10u\n", N>>10, (uint32)maxExp2);
 */
@@ -2746,6 +2759,9 @@ uint64 given_N_get_maxP(uint32 N)
 		return(Wbits*N); \
 	}
 Ex: maxp(2240<<10, 0.4) = 43235170
+(For a self-test table entry use Bmant = 53 and AsympConst = 0.6, not the FMA value 0.4 in this example: the table is
+shared by all builds, so its bound is the smallest maxP of any build, a non-FMA one. Neither this nor the bc version below
+applies the SSE2/AVX 97% cap above, so for an N whose odd part has a factor 7 or 11, also multiply the result by 0.97.)
 
 And here a *nix bc function (invoke bc in floating-point mode, as 'bc -l'):
 	define maxp(bmant, n, asympconst) {
