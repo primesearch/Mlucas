@@ -868,6 +868,7 @@ ASSERT(0 == mi64_div_by_scalar64(p, 458072843161ull, i, p), "M7331/458072843161 
 		if(res64 != 1)
 		{
 			fprintf(stderr,"ERROR: twopmodq128_96(%" PRIu64 ", k = %" PRIu64 ") returns non-unity result %u\n",p64,k, (uint32)res64);
+			ASSERT(0,"0");
 		}
 
 	#ifdef USE_FMADD
