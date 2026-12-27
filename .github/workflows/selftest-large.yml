@@ -60,7 +60,16 @@ jobs:
       run: |
         set -x -o pipefail
         cd obj
-        for s in l h; do time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log; done
+        # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+        # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+        # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+        rc=0
+        for s in l h; do
+            st=0
+            time ./Mlucas -s $s -cpu "0:$(( $(nproc --all) - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        (( rc == 0 ))
         if [[ $HOSTTYPE != aarch64 ]]; then
             bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(nproc --all) - 1 ))"
         fi
@@ -104,7 +113,16 @@ jobs:
       run: |
         set -x -o pipefail
         cd obj
-        for s in l ${{ endsWith(matrix.os, '-intel') && 'h' || '' }}; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+        # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+        # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+        # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+        rc=0
+        for s in l ${{ endsWith(matrix.os, '-intel') && 'h' || '' }}; do
+            st=0
+            time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        (( rc == 0 ))
         if [[ $HOSTTYPE != arm64 ]]; then
             bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
         fi
@@ -165,7 +183,16 @@ jobs:
       run: |
         set -x -o pipefail
         cd obj
-        for s in l h; do time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log; done
+        # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+        # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+        # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+        rc=0
+        for s in l h; do
+            st=0
+            time ./Mlucas -s $s -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))" |& tee -a test.log || st=${PIPESTATUS[0]}
+            if (( st != 0 && st != 2 )); then rc=1; fi
+        done
+        (( rc == 0 ))
         if [[ "${{ matrix.os }}" != *-arm ]]; then
             bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( NUMBER_OF_PROCESSORS - 1 ))"
         fi
@@ -204,7 +231,19 @@ jobs:
           $CC --version
           bash -e -o pipefail -- makemake.sh use_hwloc
           cd obj
-          for s in l h; do time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" 2>&1 | tee -a test.log; done
+          # Self-test exit status: 0 and 2 (too few usable radix sets at some length, which a stock build
+          # still hits at 1K and 2K) pass; anything else - a wrong answer, a crash - fails the job.
+          # '|| st=...' because this runs under set -e, which would otherwise end the step on status 2.
+          # This step runs under FreeBSD's /bin/sh (usesh: true), which has no PIPESTATUS or (( )), so
+          # capture Mlucas's own status via a file rather than through the pipe into tee.
+          rc=0
+          for s in l h; do
+              st=0
+              time ./Mlucas -s $s -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))" > selftest.out 2>&1 || st=$?
+              tee -a test.log < selftest.out
+              if [ "$st" -ne 0 ] && [ "$st" -ne 2 ]; then rc=1; fi
+          done
+          [ "$rc" -eq 0 ]
           bash -e -o pipefail -- ../config-fermat.sh -cpu "0:$(( $(sysctl -n hw.ncpu) - 1 ))"
     - uses: actions/upload-artifact@v7
       if: always()
