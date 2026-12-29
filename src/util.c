@@ -27,7 +27,13 @@
 /* mkdir_p() below needs these. They belong up here rather than beside it: reached from partway
 down the file, <sys/stat.h> on glibc 2.31 and older pulls in bits/statx.h -> linux/stat.h before
 linux/types.h has supplied __s64/__u32, and the build dies with "unknown type name '__s64'".
-Ubuntu 20.04 and earlier hit this; newer glibc happens to tolerate it. */
+Ubuntu 20.04 and earlier hit this; newer glibc happens to tolerate it.
+The macros paper over the platform differences:
+MKDIR       creates one directory. MinGW's mkdir() takes no mode argument, and MSVC spells it _mkdir().
+IS_PATH_SEP is true for a directory separator: only the forward slash on POSIX, where a backslash is an
+            ordinary filename character (MLUCAS_PATH=/data/a\b/ names one directory 'a\b', not 'a' with
+            a child 'b'); both on Windows.
+CREATE_EXCL creates a file and opens it for writing, failing with EEXIST if the name is already taken. */
 #if defined(OS_TYPE_WINDOWS) || defined(__MINGW32__)
 	#include <direct.h>
 	#include <io.h>
@@ -35,11 +41,21 @@ Ubuntu 20.04 and earlier hit this; newer glibc happens to tolerate it. */
 	#include <process.h>
 	#include <sys/types.h>
 	#include <sys/stat.h>	// _S_IREAD, _S_IWRITE
+	#define MKDIR(p)	_mkdir(p)
+	#define IS_PATH_SEP(c)	((c) == '/' || (c) == '\\')
+	#define GETPID()	((long)_getpid())
+	#define CREATE_EXCL(p)	_open((p), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE)
+	#define CLOSE(fd)	_close(fd)
 #else
 	#include <sys/types.h>
 	#include <sys/stat.h>
 	#include <fcntl.h>
 	#include <unistd.h>
+	#define MKDIR(p)	mkdir((p), 0777)
+	#define IS_PATH_SEP(c)	((c) == '/')
+	#define GETPID()	((long)getpid())
+	#define CREATE_EXCL(p)	open((p), O_CREAT | O_EXCL | O_WRONLY, 0600)
+	#define CLOSE(fd)	close(fd)
 #endif
 #ifdef TEST_SIMD
 	#include "dft_macro.h"
@@ -9507,12 +9523,8 @@ void set_mlucas_path(void)
 	int has_err = FALSE;
 	/* Declared here, uninitialized, and assigned below: a goto to out_err_check must not jump over
 	   an initialized declaration, which is an error in C++ and so in the CUDA build, where nvcc
-	   compiles this file as C++. Each is used by only one of the two branches: */
-#if defined(OS_TYPE_WINDOWS) || defined(__MINGW32__)
+	   compiles this file as C++: */
 	size_t len;
-#else
-	size_t bufsize;
-#endif
 	char *mlucas_path = getenv("MLUCAS_PATH");
 	if (mlucas_path != NULL) {
 		MLUCAS_PATH = (char*)malloc(strlen(mlucas_path) + 1); /* will not free!  */
@@ -9523,6 +9535,7 @@ void set_mlucas_path(void)
 		}
 		strcpy(MLUCAS_PATH, mlucas_path);
 	}
+	len = strlen(MLUCAS_PATH);
 #if defined(OS_TYPE_WINDOWS) || defined(__MINGW32__)
 	/* On Windows, popen() runs cmd.exe, which has no 'printf' command, so the
 	   shell-expansion trick used in the POSIX branch below fails with
@@ -9531,7 +9544,6 @@ void set_mlucas_path(void)
 	   use MLUCAS_PATH verbatim, while enforcing the same invariants as the POSIX branch:
 	   the path must be no longer than STR_MAX_LEN and must end with a slash (fwd- or
 	   backslash, since both are directory separators on Windows).  */
-	len = strlen(MLUCAS_PATH);
 	if (len == 0) /* empty path means "use the current directory", as in the POSIX branch  */
 		goto out_err_check;
 	if (len > STR_MAX_LEN) {
@@ -9551,8 +9563,7 @@ void set_mlucas_path(void)
 	char *expanded_str;
 	int  tmp;
 	FILE *pipe_ptr;
-	bufsize = strlen(MLUCAS_PATH) * 3 + 1;	/* quote_spaces() can triple each char, plus NUL */
-	mlucas_path = (char*)malloc(bufsize);
+	mlucas_path = (char*)malloc(len * 3 + 1);	/* quote_spaces() can triple each char, plus NUL */
 	if (mlucas_path == NULL) {
 		fprintf(stderr, "ERROR: unable to allocate buffer mlucas_path in set_mlucas_path()\n");
 		has_err = TRUE;
@@ -9560,7 +9571,7 @@ void set_mlucas_path(void)
 	}
 
 	quote_spaces(mlucas_path, MLUCAS_PATH);
-	cmdstr = (char*)malloc(bufsize + strlen("printf \"\""));
+	cmdstr = (char*)malloc(len * 3 + 1 + strlen("printf \"\""));
 	if (cmdstr == NULL) {
 		fprintf(stderr, "ERROR: unable to allocate buffer cmdstr in set_mlucas_path()\n");
 		has_err = TRUE;
@@ -9642,20 +9653,6 @@ char *quote_spaces(char *dest, char *src)
 	return dest;
 }
 
-/* MinGW's mkdir() takes no mode argument, and MSVC spells it _mkdir(); the headers these need
-are included at the top of this file - see the note there for why they cannot live here: */
-#if defined(OS_TYPE_WINDOWS) || defined(__MINGW32__)
-	#define MKDIR(p)	_mkdir(p)
-#else
-	#define MKDIR(p)	mkdir((p), 0777)
-#endif
-/* Directory separators: only the forward slash on POSIX, where a backslash is an ordinary filename
-character (MLUCAS_PATH=/data/a\b/ names one directory 'a\b', not 'a' with a child 'b'); both on Windows: */
-#if defined(OS_TYPE_WINDOWS) || defined(__MINGW32__)
-	#define MKDIR_P_IS_SEP(c)	((c) == '/' || (c) == '\\')
-#else
-	#define MKDIR_P_IS_SEP(c)	((c) == '/')
-#endif
 #define MKDIR_P_PROBE	"_Mlucas_util_c_mkdir_p_tmp"
 /* The probe name gets "_<pid>_<attempt>" appended, so that it is unique to this call. 32 bytes is room
 for that and the NUL with any pid that fits in a long: */
@@ -9663,15 +9660,6 @@ for that and the NUL with any pid that fits in a long: */
 /* The longest path set_mlucas_path() accepts is STR_MAX_LEN characters; the buffer needs room for that,
 a possible added '/', the probe name with its suffix, and the NUL: */
 #define MKDIR_P_BUFSIZE	(STR_MAX_LEN + 1 + sizeof(MKDIR_P_PROBE) + MKDIR_P_PROBE_SUFFIX_MAX)
-#if defined(OS_TYPE_WINDOWS) || defined(__MINGW32__)
-	#define MKDIR_P_GETPID()	((long)_getpid())
-	#define MKDIR_P_CREATE(p)	_open((p), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE)
-	#define MKDIR_P_CLOSE(fd)	_close(fd)
-#else
-	#define MKDIR_P_GETPID()	((long)getpid())
-	#define MKDIR_P_CREATE(p)	open((p), O_CREAT | O_EXCL | O_WRONLY, 0600)
-	#define MKDIR_P_CLOSE(fd)	close(fd)
-#endif
 
 /* Emulate `mkdir -p path'
    The command either makes directory `path' and all its parent directories
@@ -9709,7 +9697,7 @@ int mkdir_p(char *path)
 	arise: intermediate components only ever return success or EEXIST, and a genuine failure
 	such as EACCES lands on the leaf, which the probe catches anyway.  */
 	for (p = tmp + 1; *p != '\0'; ++p) {
-		if (MKDIR_P_IS_SEP(*p)) {
+		if (IS_PATH_SEP(*p)) {
 			char sep = *p;	*p = '\0';
 			(void)MKDIR(tmp);
 			*p = sep;
@@ -9722,19 +9710,19 @@ int mkdir_p(char *path)
 	succeed on a leftover, writable probe file even in a directory we cannot write to, and removing
 	it would then delete a file this call did not create. If the name is somehow taken (a pid reused
 	after a crash, say), try the next suffix rather than trust or delete it: */
-	if (!MKDIR_P_IS_SEP(tmp[len - 1]))
+	if (!IS_PATH_SEP(tmp[len - 1]))
 		tmp[len++] = '/';
 	dirlen = len;
 	for (attempt = 0; attempt < 16; ++attempt) {
 		int fd;
-		snprintf(tmp + dirlen, sizeof(tmp) - dirlen, "%s_%ld_%d", MKDIR_P_PROBE, MKDIR_P_GETPID(), attempt);
-		fd = MKDIR_P_CREATE(tmp);
+		snprintf(tmp + dirlen, sizeof(tmp) - dirlen, "%s_%ld_%d", MKDIR_P_PROBE, GETPID(), attempt);
+		fd = CREATE_EXCL(tmp);
 		if (fd < 0) {
 			if (errno == EEXIST)
 				continue;
 			return 1;
 		}
-		MKDIR_P_CLOSE(fd);
+		CLOSE(fd);
 		/* We created it, so we remove it; if that fails the directory is not usable as a work area: */
 		return remove(tmp) != 0;
 	}
