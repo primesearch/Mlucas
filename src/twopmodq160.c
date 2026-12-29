@@ -98,7 +98,7 @@ if(dbg)printf("twopmodq160:\n");
 			ASSERT(j >= 32,"twopmodq160: j >= 32");
 		#endif
 			/* Extract leftmost 8 bits of pshift (if > 159, use the leftmost 7) and subtract from 160: */
-			lead8 = (((pshift.d2<<j) + (pshift.d1>>(64-j))) >> 56);	/* lead8 in [128, 255] */
+			lead8 = LEAD_BITS(pshift.d2, pshift.d1, j, 8);	/* lead8 in [128, 255] */
 			if(lead8 > 159)
 			{
 				lead8 >>= 1;	/* lead8 in [80, 128] */
@@ -111,8 +111,7 @@ if(dbg)printf("twopmodq160:\n");
 		{
 			j = leadz64(pshift.d1);
 			/* Extract leftmost 8 bits of pshift (if > 159, use the leftmost 7) and subtract from 160: */
-			/* j==0 => shift-by-64 UB; guard the cross-word term: */
-			lead8 = (((pshift.d1<<j) + (j ? (pshift.d0>>(64-j)) : 0ull)) >> 56);
+			lead8 = LEAD_BITS(pshift.d1, pshift.d0, j, 8);
 			if(lead8 > 159)
 			{
 				lead8 >>= 1;
