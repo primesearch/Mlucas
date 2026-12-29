@@ -182,6 +182,11 @@ need belong with them. */
 	#endif
 #endif
 
+/* Leftmost nbits of the (hi:lo) 128-bit window, left-justified by j = leadz64(hi).
+   j == 0 must not reach the cross-word shift: a right-shift by 64 is UB.
+   Note: j is evaluated more than once, so callers must pass a side-effect-free value. */
+#define LEAD_BITS(hi,lo,j,nbits)	( (((hi) << (j)) + ((j) ? ((lo) >> (64 - (j))) : 0ull)) >> (64 - (nbits)) )
+
 /* Factoring-only globals: */
 extern int restart;
 
