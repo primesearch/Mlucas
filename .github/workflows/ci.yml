@@ -113,11 +113,6 @@ jobs:
         # built these, so it costs no extra build time.
         if [[ $HOSTTYPE == aarch64 ]]; then mode=NOSIMD; else mode=; fi
         for word in '' {{1..4},n}word; do
-            # M(521), not M(127): the 4-word build's 256-bit modpow needs p + 256 >= 512 to have a
-            # lead chunk to work with, and asserts ("twopmodq256 : start_index < 2!") below that.
-            # M(127) only ever passed because a stray -DTRYQ=4 sent that build down the single-word
-            # path instead. 521 is the smallest Mersenne-prime exponent every word variant handles,
-            # and costs slightly less than 127 did (726k trial divides vs 1.66M).
             cd "../obj_mfac${word:+_$word}${mode:+_$mode}"
             args=()
             if [[ $word != nword ]]; then
@@ -741,24 +736,26 @@ jobs:
                     [23]word) TRYQS=( 1 4 8 ) ;;
                     [4n]word) TRYQS=( 1 ) ;;
                 esac
-                for tryq in "${TRYQS[@]}"; do
-                    dir=obj_mfac${word:+_$word}_tryq${tryq}${mode:+_$mode}
-                    flags=
-                    if [[ $tryq -lt 0 ]]; then
-                        flags=-DUSE_FLOAT
-                        tryq=$((-tryq))
-                    fi
-                    sed -i "s/^TRYQ=.*/TRYQ=${tryq:+-DTRYQ=$tryq}/" makemake.sh
-                    CPPFLAGS="$CPPFLAGS $flags" bash -e -o pipefail -- makemake.sh mfac $word $mode
-                    mv obj_mfac${word:+_$word}${mode:+_$mode} "$dir"
-                    (cd "$dir"; make clean)
+                for classes in 60 4620; do
+                    for tryq in "${TRYQS[@]}"; do
+                        dir=obj_mfac${word:+_$word}_classes${classes}_tryq${tryq}${mode:+_$mode}
+                        flags=(-DTF_CLASSES=$classes)
+                        if [[ $tryq -lt 0 ]]; then
+                            flags+=(-DUSE_FLOAT)
+                            tryq=$((-tryq))
+                        fi
+                        sed -i "s/^TRYQ=.*/TRYQ=${tryq:+-DTRYQ=$tryq}/" makemake.sh
+                        CPPFLAGS="$CPPFLAGS ${flags[*]}" bash -e -o pipefail -- makemake.sh mfac $word $mode
+                        mv obj_mfac${word:+_$word}${mode:+_$mode} "$dir"
+                        (cd "$dir"; make clean)
+                    done
                 done
             done
         done
     - name: Script
       run: |
         set -x -o pipefail
-        cd obj_mfac_tryq1_NOSIMD
+        cd obj_mfac_classes60_tryq1_NOSIMD
         MODES=( NOSIMD )
         if [[ $HOSTTYPE != aarch64 ]]; then
             MODES+=( SSE2 AVX AVX2 )
@@ -781,13 +778,17 @@ jobs:
                     [23]word) TRYQS=( 1 4 8 ) ;;
                     [4n]word) TRYQS=( 1 ) ;;
                 esac
-                for tryq in "${TRYQS[@]}"; do
-                    cd ../obj_mfac${word:+_$word}_tryq${tryq}${mode:+_$mode}
-                    args=()
-                    if [[ $word != nword ]]; then
-                        args+=(-nthread "$(nproc --all)")
-                    fi
-                    time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
+                for classes in 60 4620; do
+                    for tryq in "${TRYQS[@]}"; do
+                        cd ../obj_mfac${word:+_$word}_classes${classes}_tryq${tryq}${mode:+_$mode}
+                        args=()
+                        if [[ $word != nword ]]; then
+                            args+=(-nthread "$(nproc --all)")
+                        fi
+                        time "./Mfactor${word:+_$word}" -m 29 -bmax 10 "${args[@]}"
+                        time "./Mfactor${word:+_$word}" -f 5 -bmax 10 "${args[@]}"
+                        time "./Mfactor${word:+_$word}" -mm 13 -kmin 20644229 -kmax 20644230 "${args[@]}"
+                    done
                 done
             done
         done
@@ -797,6 +798,7 @@ jobs:
         name: ${{ matrix.os }}_${{ matrix.cc }}_mfactor
         path: |
           obj*/build.log
+          obj*/results.txt
         if-no-files-found: warn
 
   ASan-Linux:
@@ -860,6 +862,9 @@ jobs:
             if [[ $word != nword ]]; then
                 args+=(-nthread "$(nproc --all)")
             fi
+            time "./Mfactor${word:+_$word}" -m 29 -bmax 10 "${args[@]}"
+            time "./Mfactor${word:+_$word}" -f 5 -bmax 10 "${args[@]}"
+            time "./Mfactor${word:+_$word}" -mm 13 -kmin 20644229 -kmax 20644230 "${args[@]}"
             time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
     - uses: actions/upload-artifact@v7
@@ -1254,6 +1259,9 @@ jobs:
             if [[ $word != nword ]]; then
                 args+=(-nthread "$(sysctl -n hw.ncpu)")
             fi
+            time "./Mfactor${word:+_$word}" -m 29 -bmax 10 "${args[@]}"
+            time "./Mfactor${word:+_$word}" -f 5 -bmax 10 "${args[@]}"
+            time "./Mfactor${word:+_$word}" -mm 13 -kmin 20644229 -kmax 20644230 "${args[@]}"
             time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
     - uses: actions/upload-artifact@v7
@@ -1629,6 +1637,9 @@ jobs:
             if [[ $word != nword ]]; then
                 args+=(-nthread "$NUMBER_OF_PROCESSORS")
             fi
+            time "./Mfactor${word:+_$word}" -m 29 -bmax 10 "${args[@]}"
+            time "./Mfactor${word:+_$word}" -f 5 -bmax 10 "${args[@]}"
+            time "./Mfactor${word:+_$word}" -mm 13 -kmin 20644229 -kmax 20644230 "${args[@]}"
             time "./Mfactor${word:+_$word}" -m 521 -bmax 20 "${args[@]}"
         done
     - uses: actions/upload-artifact@v7
