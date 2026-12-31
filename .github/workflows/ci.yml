@@ -727,7 +727,7 @@ jobs:
                     '' | 1word)
                         TRYQS=( 1 4 8 )
                         case $mode in
-                            NOSIMD) TRYQS+=( -1 -2 -4 ) ;;
+                            NOSIMD | ASIMD) TRYQS+=( -1 -2 -4 ) ;;
                             SSE2) TRYQS+=( -1 -2 -4 -8 ) ;;
                             AVX | AVX2) TRYQS+=( -1 -2 -4 -8 -16 ) ;;
                             AVX512*) TRYQS+=( -1 -2 -4 -8 -16 -32 -64 ) ;;
@@ -744,7 +744,7 @@ jobs:
                             flags+=(-DUSE_FLOAT)
                             tryq=$((-tryq))
                         fi
-                        sed -i "s/^TRYQ=.*/TRYQ=${tryq:+-DTRYQ=$tryq}/" makemake.sh
+                        sed -i "s/^TRYQ=.*/TRYQ=${tryq}/" makemake.sh
                         CPPFLAGS="$CPPFLAGS ${flags[*]}" bash -e -o pipefail -- makemake.sh mfac $word $mode
                         mv obj_mfac${word:+_$word}${mode:+_$mode} "$dir"
                         (cd "$dir"; make clean)
@@ -769,7 +769,7 @@ jobs:
                     '' | 1word)
                         TRYQS=( 1 4 8 )
                         case $mode in
-                            NOSIMD) TRYQS+=( -1 -2 -4 ) ;;
+                            NOSIMD | ASIMD) TRYQS+=( -1 -2 -4 ) ;;
                             SSE2) TRYQS+=( -1 -2 -4 -8 ) ;;
                             AVX | AVX2) TRYQS+=( -1 -2 -4 -8 -16 ) ;;
                             AVX512*) TRYQS+=( -1 -2 -4 -8 -16 -32 -64 ) ;;

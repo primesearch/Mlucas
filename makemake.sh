@@ -40,7 +40,7 @@ WORDS=
 C_ARGS=()
 CPP_ARGS=()
 # Mfactor's factor.c gets an explicit TRYQ
-TRYQ=-DTRYQ=4
+TRYQ=
 # Optional link args
 LD_ARGS=()
 # Optional Make args
@@ -369,30 +369,14 @@ fi
 
 if [[ -n $WORDS ]]; then
 	if [[ $TARGET == "$Mfactor" ]]; then
-		arg=$WORDS
-		if [[ ${arg} == nword ]]; then
-			WORDS=-DNWORD
-		else
-			WORDS=-DP"${arg::1}"WORD
-		fi
-		# TRYQ is how many candidate factors the modpow step handles per call, and factor.c only has
-		# batch-dispatch arms for the word sizes that have batch modpow routines. NWORD and P4WORD
-		# have none: their modpows (mi64_twopmodq, twopmodq256) are scalar-only, so those two builds
-		# want TRYQ = 1, which is both factor.h's own default for them and what the P4WORD recipes in
-		# docs/Mfactor_buildnotes.txt use.
-		# factor.c now rejects the unsupported combinations outright instead of quietly compiling its
-		# single-word arm.
-		case ${arg} in
-			[4n]word) TRYQ=-DTRYQ=1 ;;
-		esac
-		Mfactor+="_$arg"
+		Mfactor+="_$WORDS"
 		TARGET=$Mfactor
 		# The word-size macro is a property of the whole build, not just factor.c: factor.h keys
 		# PIPELINE_MUL192 and the TRYQ default off it, and Mdata.h keys MAX_BITS_P|Q off it. It is
 		# passed to every translation unit by the %.o rule below - together with FACTOR_STANDALONE,
 		# without which Mdata.h rejects the PxWORD/NWORD macros - and each word-variant gets its own
 		# object directory so a mode switch cannot silently relink objects built for another variant.
-		DIR+="_$arg"
+		DIR+="_$WORDS"
 	else
 		echo "Error: The argument '$WORDS' requires 'mfac'." >&2
 		exit 1
@@ -489,6 +473,26 @@ if [[ ${#MODES[*]} -eq 1 ]]; then
 			exit 1
 			;;
 	esac
+
+	if [[ $TARGET == "$Mfactor" ]] && [[ -z $WORDS || $WORDS == 1word ]] && [[ -z $TRYQ ]]; then
+		case ${arg} in
+			avx512*)
+				TRYQ=64
+				ARGS+=(-DUSE_FLOAT)
+				;;
+			avx2 | avx)
+				TRYQ=16
+				ARGS+=(-DUSE_FLOAT)
+				;;
+			sse2)
+				TRYQ=8
+				ARGS+=(-DUSE_FLOAT)
+				;;
+			*)
+				TRYQ=4
+				;;
+		esac
+	fi
 
 	# The AVX-512 kernels use "extended" register names (zmm16-31/xmm16-31/k0-7) that some older
 	# Clang releases reject even when otherwise AVX-512-aware; probe rather than let the user hit a
@@ -612,10 +616,56 @@ EOF
 			;;
 	esac
 
+	if [[ $TARGET == "$Mfactor" ]] && [[ -z $WORDS || $WORDS == 1word ]] && [[ -z $TRYQ ]]; then
+		case $output in
+			avx512*)
+				if try_avx512_asm; then
+					TRYQ=64
+				else
+					TRYQ=16
+				fi
+				ARGS+=(-DUSE_FLOAT)
+				;;
+			avx2 | avx)
+				TRYQ=16
+				ARGS+=(-DUSE_FLOAT)
+				;;
+			sse2)
+				TRYQ=8
+				ARGS+=(-DUSE_FLOAT)
+				;;
+			*)
+				TRYQ=4
+				;;
+		esac
+	fi
+
 	if try_flag -march=native; then
 		ARGS+=(-march=native)
 	elif try_flag -mcpu=native; then
 		ARGS+=(-mcpu=native)
+	fi
+fi
+
+if [[ $TARGET == "$Mfactor" && -n $WORDS ]]; then
+	arg=$WORDS
+	if [[ ${arg} == nword ]]; then
+		WORDS=-DNWORD
+	else
+		WORDS=-DP"${arg::1}"WORD
+	fi
+	# TRYQ is how many candidate factors the modpow step handles per call, and factor.c only has
+	# batch-dispatch arms for the word sizes that have batch modpow routines. NWORD and P4WORD
+	# have none: their modpows (mi64_twopmodq, twopmodq256) are scalar-only, so those two builds
+	# want TRYQ = 1, which is both factor.h's own default for them and what the P4WORD recipes in
+	# docs/Mfactor_buildnotes.txt use.
+	# factor.c now rejects the unsupported combinations outright instead of quietly compiling its
+	# single-word arm.
+	if [[ -z $TRYQ ]]; then
+		case ${arg} in
+			[4n]word) TRYQ=1 ;;
+			*) TRYQ=4 ;;
+		esac
 	fi
 fi
 
@@ -693,7 +743,7 @@ $Mlucas: \${OBJS}
 $Mfactor: \${OBJS_MFAC}
 	\${CC} \${LDFLAGS} \${CFLAGS} -o $Mfactor \${OBJS_MFAC} \${LDLIBS}
 factor.o: ../src/factor.c
-	\${CC} \${CFLAGS} \${CPPFLAGS} -c ${ARGS[@]} -DFACTOR_STANDALONE $WORDS $TRYQ -o factor.o ../src/factor.c
+	\${CC} \${CFLAGS} \${CPPFLAGS} -c ${ARGS[@]} -DFACTOR_STANDALONE $WORDS ${TRYQ:+-DTRYQ=$TRYQ} -o factor.o ../src/factor.c
 .c.o:
 	\${CC} \${CFLAGS} \${CPPFLAGS} -c ${ARGS[@]} ${WORDS:+$WORDS -DFACTOR_STANDALONE} -o \$@ \$<
 clean:
