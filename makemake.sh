@@ -172,6 +172,14 @@ static_libs() {
 		archive="$libdir/lib${library}.a"
 
 		if [[ -f $archive ]]; then
+			if ! output=$(pkg-config --static --cflags "$library"); then
+				echo "Error: pkg-config could not determine the static compile flags for '$library'." >&2
+				return 1
+			fi
+
+			read -ra flags <<<"$output"
+			CPP_ARGS+=("${flags[@]}")
+		
 			if ! output=$(pkg-config --static --libs "$library"); then
 				echo "Error: pkg-config could not determine the static link flags for '$library'." >&2
 				return 1
