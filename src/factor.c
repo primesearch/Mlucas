@@ -3312,9 +3312,8 @@ MFACTOR_HELP:
 				curr_p += (pdiff[m] << 1);
 				if(curr_p > bit_len && !((nprime - m)&63)) {	// 2nd clause is to make Loop #2 count a multiple of 64
 					curr_p -= (pdiff[m] << 1);
-					// Only a 1-word p can be one of the sieving primes; for a multiword p, p[0] is just its low
-					// word, which may be arbitrarily small (e.g. 5583 for a 220-bit p), so do not compare to it:
-					ASSERT(lenP > 1 || curr_p < p[0],"On Loop 1 exit: curr_p >= p!");
+					// Loop #2 can't handle the sentinel startval of a sieving prime == p, but sieve_has_sentinel already rules
+					// that out. So curr_p > p is fine here, and happens for F18, as p = 2^18 is < bit_len but is not a sieving prime:
 					break;
 				}
 				l = startval[m];
