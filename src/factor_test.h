@@ -66,9 +66,7 @@ int test_fac()
 	uint64 two64modp;
 #endif
 	uint64 k;
-#if ((TRYQ == 8 && defined(USE_FLOAT) && defined(USE_SSE2) && (OS_BITS == 64)) \
-	 || (TRYQ == 16 && defined(USE_FLOAT) && defined(USE_AVX)&& defined(COMPILER_TYPE_GCC) && (OS_BITS == 64)) \
-	 || TRYQ >= 32)
+#if (defined(USE_FLOAT) && defined(P1WORD) && TRYQ > 1) || TRYQ >= 32
 	uint64 karr[64];	// max. of 64 k's per batch-modpow for now
 #endif
 	uint32 i,j,l;
@@ -684,6 +682,55 @@ ASSERT(0 == mi64_div_by_scalar64(p, 458072843161ull, i, p), "M7331/458072843161 
 			fprintf(stderr,"ERROR: twopmodq64(F%u, k = %" PRIu64 ") returns non-unity result %u\n",(uint32)ffac64[i].p,k, (uint32)res64);
 			ASSERT(0,"0");
 		}
+
+	#if defined(USE_FLOAT) && defined(P1WORD) && TRYQ > 1
+		// The floating-point modpows need to special-case a power-of-2 exponent, since a factor of a Fermat number has
+		// 2^p == -1 rather than 1 (mod q), which the Mersenne-factor tests below do not exercise. Many of these q's are
+		// too small for them, so do the same recheck as PerPass_tfSieve() does:
+		for(j = 0; j < 64; j++) { karr[j] = k; }
+	  #if(TRYQ == 2)
+		res64 = twopmodq78_3WORD_DOUBLE_q2(p64,k,k, 0,0);
+		res64 = twopmodq78_recheck_small_q(p64,karr,2,res64);
+		if(res64 != 3) {
+			fprintf(stderr,"ERROR: twopmodq78_3WORD_DOUBLE_q2(F%u, k = %" PRIu64 ") failed to find factor, res = %#" PRIX64 ".\n",(uint32)ffac64[i].p,k,res64);
+			ASSERT(0,"0");
+		}
+	  #elif(TRYQ == 4)
+		res64 = twopmodq78_3WORD_DOUBLE_q4(p64,k,k,k,k, 0,0);
+		res64 = twopmodq78_recheck_small_q(p64,karr,4,res64);
+		if(res64 != 15) {
+			fprintf(stderr,"ERROR: twopmodq78_3WORD_DOUBLE_q4(F%u, k = %" PRIu64 ") failed to find factor, res = %#" PRIX64 ".\n",(uint32)ffac64[i].p,k,res64);
+			ASSERT(0,"0");
+		}
+	  #elif(TRYQ == 8) && defined(USE_SSE2) && (OS_BITS == 64)
+		res64 = twopmodq78_3WORD_DOUBLE_q8(p64,karr, 0,0);
+		res64 = twopmodq78_recheck_small_q(p64,karr,8,res64);
+		if(res64 != 255) {
+			fprintf(stderr,"ERROR: twopmodq78_3WORD_DOUBLE_q8(F%u, k = %" PRIu64 ") failed to find factor, res = %#" PRIX64 ".\n",(uint32)ffac64[i].p,k,res64);
+			ASSERT(0,"0");
+		}
+	  #elif(TRYQ == 16)
+		res64 = twopmodq78_3WORD_DOUBLE_q16(p64,karr, 0,0);
+		res64 = twopmodq78_recheck_small_q(p64,karr,16,res64);
+		if(res64 != 0xffff) {
+			fprintf(stderr,"ERROR: twopmodq78_3WORD_DOUBLE_q16(F%u, k = %" PRIu64 ") failed to find factor, res = %#" PRIX64 ".\n",(uint32)ffac64[i].p,k,res64);
+			ASSERT(0,"0");
+		}
+	  #elif(TRYQ >= 32)
+		res64 = twopmodq78_3WORD_DOUBLE_q32(p64,karr, 0,0);
+		res64 = twopmodq78_recheck_small_q(p64,karr,32,res64);
+		if(res64 != 0xffffffff) {
+			fprintf(stderr,"ERROR: twopmodq78_3WORD_DOUBLE_q32(F%u, k = %" PRIu64 ") failed to find factor, res = %#" PRIX64 ".\n",(uint32)ffac64[i].p,k,res64);
+			ASSERT(0,"0");
+		}
+		res64 = twopmodq78_3WORD_DOUBLE_q64(p64,karr, 0,0);
+		res64 = twopmodq78_recheck_small_q(p64,karr,64,res64);
+		if(res64 != 0xffffffffffffffff) {
+			fprintf(stderr,"ERROR: twopmodq78_3WORD_DOUBLE_q64(F%u, k = %" PRIu64 ") failed to find factor, res = %#" PRIX64 ".\n",(uint32)ffac64[i].p,k,res64);
+			ASSERT(0,"0");
+		}
+	  #endif
+	#endif
 	}
 
 	// Test 128-bit factors using the 128-bit (for both exponent and k-multiplier) modpow routines:

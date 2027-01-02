@@ -735,6 +735,29 @@ z0 = 6272576; z12 = 898312175313603; z=z0+a*z12	<*** z0 is +1 too large ***
         rvec[337938] = 1: Factor with k = 1596059422755180. Program: E3.0x
 */
 
+/*
+The modmuls of the twopmodq78_3WORD_DOUBLE* routines approximate the compares in their (mod q) reductions using just the
+leading 52 of the 78 bits. If those bits are equal the result can be off by q, which is harmless for the large q these
+routines are meant for, but for q < 2^26 those bits are all 0, and nearly every factor is missed. Above that the odds
+halve with each extra bit: of 40000 factors of each size, the worst of the routines (SSE2 _q4) missed 2771 at 34 bits,
+54 at 40 bits and none from 48 bits on.
+
+So redo any q = 2.k.p+1 < 2^TWOPMODQ78_QMIN_BITS of a batch of nk candidates in exact integer math. Input res is the
+bitmask one of the above routines returned for the batch; returns the corrected one. Only a run's smallest k's need this.
+*/
+uint64 twopmodq78_recheck_small_q(uint64 p, const uint64 k[], uint32 nk, uint64 res)
+{
+	const uint64 kmax = (1ull << (TWOPMODQ78_QMIN_BITS-1))/p;
+	uint32 j;
+	for(j = 0; j < nk; j++) {
+		if(k[j] < kmax && k[j] != 0) {	// k = 0 gives q = 1, which the caller must skip anyway
+			res &= ~(1ull << j);
+			res |= (uint64)(twopmodq63(p, 2*k[j]*p + 1) == 1) << j;
+		}
+	}
+	return res;
+}
+
 uint64 twopmodq78_3WORD_DOUBLE(uint64 p, uint64 k)
 {
 #if FAC_DEBUG

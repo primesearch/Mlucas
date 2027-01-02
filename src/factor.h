@@ -234,6 +234,9 @@ void	twopmmodq64_q4(uint64 p, uint64 *i0, uint64 *i1, uint64 *i2, uint64 *i3, ui
 uint64 twopmodq63_x8(uint64 q0, uint64 q1, uint64 q2, uint64 q3, uint64 q4, uint64 q5, uint64 q6, uint64 q7);
 
 uint64	twopmodq78_3WORD_DOUBLE   (uint64 p, uint64 k);
+// The twopmodq78_3WORD_DOUBLE* routines miss factors q that are too small - see twopmodq78_recheck_small_q():
+#define TWOPMODQ78_QMIN_BITS	52
+uint64	twopmodq78_recheck_small_q(uint64 p, const uint64 k[], uint32 nk, uint64 res);
 uint64	twopmodq78_3WORD_DOUBLE_q2(uint64 p, uint64 k0, uint64 k1, int init_sse2, int thr_id);
 uint64	twopmodq78_3WORD_DOUBLE_q4(uint64 p, uint64 k0, uint64 k1, uint64 k2, uint64 k3, int init_sse2, int thr_id);
 uint64	twopmodq78_3WORD_DOUBLE_q4_REF(uint64 p, uint64 k0, uint64 k1, uint64 k2, uint64 k3);
