@@ -95,7 +95,7 @@ jobs:
         brew install hwloc
     - name: Before script
       run: |
-        sed -i '' 's/^MIN=15/MIN=30/; s/^MAX=29/MAX=${{ endsWith(matrix.os, '-intel') && '32' || '30' }}/' config-fermat.sh
+        sed -i '' 's/^MIN=15/MIN=30/; s/^MAX=29/MAX=${{ endsWith(matrix.os, '-intel') && '31' || '30' }}/' config-fermat.sh
         clang --version
     - name: Build
       run: |
@@ -200,7 +200,7 @@ jobs:
           pkg install -y bash gmp hwloc2
         run: |
           set -ex -o pipefail
-          sed -i '' 's/^MIN=15/MIN=30/; s/^MAX=29/MAX=32/' config-fermat.sh
+          sed -i '' 's/^MIN=15/MIN=30/; s/^MAX=29/MAX=31/' config-fermat.sh
           $CC --version
           bash -e -o pipefail -- makemake.sh use_hwloc
           cd obj

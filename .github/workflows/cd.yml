@@ -384,7 +384,7 @@ jobs:
         pacman -S --noconfirm "${env:PACKAGE_PREFIX}toolchain" "${env:PACKAGE_PREFIX}pkgconf"
         pacman -S --noconfirm "${env:PACKAGE_PREFIX}gmp"
         if ("${{ matrix.sys }}" -eq "mingw32") {
-          pacman -U --noconfirm "https://mirror.msys2.org/mingw/mingw32/mingw-w64-i686-hwloc-2.13.0-1-any.pkg.tar.zst"
+          pacman -U --noconfirm "https://mirror.msys2.org/mingw/${{ matrix.sys }}/${env:PACKAGE_PREFIX}hwloc-2.13.0-1-any.pkg.tar.zst"
         } else {
           pacman -S --noconfirm "${env:PACKAGE_PREFIX}hwloc"
         }

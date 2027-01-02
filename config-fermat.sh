@@ -48,12 +48,8 @@ FFTS=([2]=15 [4]=16 [7]=17 [8]=17)
 # The largest FFT reached is 512M, if MAX is set to 33.
 # Note that large FFTs require considerable runtime at 10000 iterations.
 for ((m = 1, f = 18; f <= 33; m <<= 1, ++f)); do
-	if [[ $f -lt 28 ]]; then
-		# k = 7 multiples (7K, 14K, ...) become unworkable after F28 (14M).
-		FFTS[14 * m]=$f
-	else
-		FFTS[14 * m]=$((f - 1))
-	fi
+	# k = 7 multiples (7K, 14K, ...) become unworkable after F28 (14M).
+	FFTS[14 * m]=$f
 	# k = 15, 16 should both be supported up to at least F32.
 	FFTS[15 * m]=$f
 	FFTS[16 * m]=$f
