@@ -496,6 +496,7 @@ void	get_startval(
 );
 
 uint64 given_b_get_k(double bits, const uint64 two_p[], uint32 len);
+double given_k_get_b(uint64 k, const uint64 two_p[], uint32 len);
 
 int read_savefile(const char*fname, const char*pstring, double*bmin, double*bmax,
 uint64*kmin, uint64*know, uint64*kmax, uint32*passmin, uint32*pass, uint32*passmax, uint64*count);

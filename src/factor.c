@@ -1467,8 +1467,8 @@ exit(0);
 	twop_float = (double)two_p[0];
   #endif
 
-  #warning bmax/kmax-synchro needs re-do!
-	/* If it's not a restart of an as-yet-uncompleted run, synchronize the factoring-bound params: */
+	/* If it's not a restart of an as-yet-uncompleted run, convert any -bmin/-bmax to kmin/kmax. From here on the k's
+	are what define the run: bmin/bmax are only recomputed from them, for the savefile, once the k's are final: */
 	if(!incomplete_run)
 	{
 		/* Double-check factoring pass bounds: */
@@ -1491,7 +1491,6 @@ exit(0);
 
 		/**** Process factor candidate bounds: ****/
 
-		/* If any of bmin|kmin, bmax|kmax nonzero, calculate its counterpart: */
 		/* Compute kmax if not already set: */
 		if(!kmax) {
 			ASSERT(bmax <= (nbits_in_p+65), "Specified bmax implies kmax > 64-bit, which exceeds the program's limit ... aborting.");
@@ -1514,29 +1513,8 @@ exit(0);
 				kmin = given_b_get_k(bmin, two_p, (nbits_in_p+64)>>6);
 			} else {
 				ASSERT(kmin <= kmax, "kmin >= kmax!");
-			#ifdef P1WORD
-				fqlo = kmin*twop_float + 1.0;
-				bmin = log(fqlo)*ILG2;
-			#endif
 			}
-		} else {
-		#ifdef P1WORD
-			fqlo = 1.0;
-		#endif
 		}
-		if(kmax || bmax) {
-			if(kmax == 0ull) {	/* Upper Bound given in log2rithmic form */
-				kmax = given_b_get_k(bmax, two_p, (nbits_in_p+64)>>6);
- 			} else {
-			#ifdef P1WORD
-				fqhi = kmax*twop_float + 1.0;
-				bmax = log(fqhi)*ILG2;
-			#endif
-			}
-		} else
-			ASSERT(0 ,"factor.c : One of bmax, kmax must be nonzero!");
-
-		/**** At this point the paired elements bmin|kmin, bmax|kmax are in synchrony. ****/
 
 		/* If kplus given on command line, a valid restart file should have been found
 		and kmax incremented at this point, i.e. kplus should have been reset to zero:
@@ -1987,10 +1965,8 @@ Fermat Fn (n > 0): 0,Acceptable km-values for the ? possible pm (= p%60) values:
 	and report any factor there a second time. For the same reason bmin/bmax are saved as the log2 of the q-range
 	actually covered (the one printed below), not as the bounds the user gave: */
 	if(!incomplete_run) {
-	  #ifdef P1WORD
-		bmin = log(fqlo)*ILG2;
-		bmax = log(fqhi)*ILG2;
-	  #endif
+		bmin = given_k_get_b(kmin, two_p, (nbits_in_p+64)>>6);
+		bmax = given_k_get_b(kmax, two_p, (nbits_in_p+64)>>6);
 		ASSERT(0 == init_savefile(RESTARTFILE, pstring, bmin,bmax, kmin,know,kmax, passmin,passnow,passmax, count),"init_savefile failed!");
 	}
 
@@ -4736,6 +4712,18 @@ uint64 given_b_get_k(double bits, const uint64 two_p[], uint32 len)
 //	printf("2*p = %16" PRIX64 " has %u bits, lead64 = %s ==> k = %16" PRIu64 ".\n",itmp64,i,cbuf,k);
 #endif
 	return k;
+}
+
+/* The inverse of given_b_get_k(): log2(2*k*p), which is log2 of q = 2*k*p + 1 to well within the 6 decimals the
+savefile keeps. Returns 0 for k = 0, i.e. q = 1. Works from the leading 64 bits of 2*p, as above, so that the
+multiword case cannot overflow a double: */
+double given_k_get_b(uint64 k, const uint64 two_p[], uint32 len)
+{
+	int i;
+	uint64 itmp64;
+	if(!k) return 0.0;
+	i = mi64_extract_lead64(two_p, len, &itmp64);	// i has bitlength of 2*p; itmp64 has leading 64 bits
+	return (log((double)itmp64) + log((double)k))*ILG2 + (i-64);
 }
 
 /* The factoring checkpoint file is assumed to have the format:
