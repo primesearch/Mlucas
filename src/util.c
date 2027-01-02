@@ -9692,7 +9692,7 @@ void set_mlucas_path(void)
 		has_err = TRUE;
 		goto out_err_check;
 	}
-	if (MLUCAS_PATH[len - 1] != '/' && MLUCAS_PATH[len - 1] != '\\') {
+	if (!IS_PATH_SEP(MLUCAS_PATH[len - 1])) {
 		fprintf(stderr, "ERROR: environment variable MLUCAS_PATH or cpp macro MLUCAS_DEFAULT_PATH does not end with a slash in set_mlucas_path()\n");
 		has_err = TRUE;
 		goto out_err_check;
@@ -9750,7 +9750,7 @@ void set_mlucas_path(void)
 		has_err = TRUE;
 		goto out_pipe;
 	}
-	if (expanded_str[strlen(expanded_str) - 1] != '/') { /* strlen != 0  */
+	if (!IS_PATH_SEP(expanded_str[strlen(expanded_str) - 1])) { /* strlen != 0  */
 		fprintf(stderr, "ERROR: environment variable MLUCAS_PATH or cpp macro MLUCAS_DEFAULT_PATH does not end with a slash in set_mlucas_path()\n");
 		has_err = TRUE;
 		goto out_pipe;
