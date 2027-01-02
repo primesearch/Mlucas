@@ -189,12 +189,17 @@ All but the "else" stuff below is specific to factor.c built in standalone mode:
 #define ERR_CARRY					10
 #define ERR_RUN_SELFTEST_FORLENGTH	11	/* If this is the value of the lowest byte of the return value, upper 3 bytes
 										assumed to contain FFT length (in K) for which we need to run a timing self-test */
-#define ERR_ASSERT					12	// Assert-type fail but when we need execution to continue (e.g. self-test mode)
+#define ERR_ASSERT					12	// Assert-type fail but when we need execution to continue (e.g. self-test mode).
+										// Only for rejecting a case before anything is computed (thread count, leading
+										// radix, residue shift, FFT length vs. SIMD width): the self-test reports it as
+										// "skipped". A numerical failure found while computing needs its own code, as
+										// ERR_DWT_UNWEIGHT has, or it would be reported as a skip instead of a halt.
 #define ERR_UNKNOWN_FATAL			13	// Halt execution, do not proceed to next worktodo.ini entry (e.g. data corruption suspected)
 #define ERR_SKIP_RADIX_SET			14	// In context of self-testing, not fatal for run overall but skip the current set of FFT radices
 #define ERR_INTERRUPT				15	// On one of several interrupt SIGs, exit iteration loop prematurely, write savefiles and exit
 #define ERR_GERBICZ_CHECK			16
-#define ERR_MAX		ERR_GERBICZ_CHECK
+#define ERR_DWT_UNWEIGHT			17	// max_fp > 0.01 in the DWT-unweighting step: a numerical failure, unlike ERR_ASSERT
+#define ERR_MAX		ERR_DWT_UNWEIGHT
 
 /***********************************************************************************************/
 /* Globals. Unless specified otherwise, these are declared in Mdata.h and defined in Mlucas.c: */
