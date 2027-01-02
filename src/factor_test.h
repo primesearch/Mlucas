@@ -990,6 +990,23 @@ ASSERT(0 == mi64_div_by_scalar64(p, 458072843161ull, i, p), "M7331/458072843161 
 	#endif
 	}
 
+#if(TRYQ >= 32)
+	// An exponent > 2^53, i.e. one not exactly representable as a double. The fac63[] table can't hold it, as its p's are 32-bit.
+	// Use a mix of k's, of which only k = 1 gives a factor:
+	p64 = 9007199254741931ull;
+	for(j = 0; j < 64; j++) { karr[j] = (j%3 == 0) ? 1 : j+1; }
+	res64 = twopmodq78_3WORD_DOUBLE_q32(p64, karr, 0,0);
+	if(res64 != 0x49249249) {
+		fprintf(stderr,"ERROR: twopmodq78_3WORD_DOUBLE_q32( %" PRIu64 ") returns wrong result for a p > 2^53, res = %#" PRIX64 ".\n",p64,res64);
+		ASSERT(0,"0");
+	}
+	res64 = twopmodq78_3WORD_DOUBLE_q64(p64, karr, 0,0);
+	if(res64 != 0x9249249249249249ull) {
+		fprintf(stderr,"ERROR: twopmodq78_3WORD_DOUBLE_q64( %" PRIu64 ") returns wrong result for a p > 2^53, res = %#" PRIX64 ".\n",p64,res64);
+		ASSERT(0,"0");
+	}
+#endif
+
 	/* Test 64-bit factors using the 64 and 96-bit modmul routines */
 #ifdef FACTOR_STANDALONE
 	printf("Testing 64-bit factors...\n");

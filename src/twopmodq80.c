@@ -5746,6 +5746,13 @@ if(~pshift != p+78) {
 			#error MUL_LOHI64_SUBROUTINE defined!
 		#endif
 			ASSERT((p >> 63) == 0, "twopmodq78_q32: p must be < 2^63!");
+			// The code below uses 2*p in double form, which is inexact for p >= 2^53 and would make q = 2.k.p+1 wrong. _q16 computes
+			// its q's in integer math, so use that for such p:
+			if(p >> 53) {
+				r  = twopmodq78_3WORD_DOUBLE_q16(p, k   , 0, thr_id);
+				r += twopmodq78_3WORD_DOUBLE_q16(p, k+16, 0, thr_id) << 16;
+				return r;
+			}
 
 		#ifdef USE_AVX512_I
 
@@ -6497,6 +6504,13 @@ if(~pshift != p+78) {
 			#error MUL_LOHI64_SUBROUTINE defined!
 		#endif
 			ASSERT((p >> 63) == 0, "twopmodq78_q64: p must be < 2^63!");
+			// 2*p is inexact in double form for p >= 2^53 - see _q32:
+			if(p >> 53) {
+				for(j = 0; j < 64; j += 16) {
+					r += twopmodq78_3WORD_DOUBLE_q16(p, k+j, 0, thr_id) << j;
+				}
+				return r;
+			}
 
 		#ifdef USE_AVX512_I
 
