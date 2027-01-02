@@ -1913,7 +1913,9 @@ Fermat Fn (n > 0): 0,Acceptable km-values for the ? possible pm (= p%60) values:
 	exit(0);
 */
   #else	// 4620 classes:
-	i = CHECK_PKMOD4620(&itmp64,1, 0/* k */, incr);
+	// Unlike CHECK_PKMOD60, this needs the full p: whether p is a power of 2 (Fermat case) can't be told from p%4620. That
+	// is not a power of 2 for e.g. F13, and is 1 = 2^0 for Mersenne exponents such as p = 4621:
+	i = CHECK_PKMOD4620(p,lenP, 0/* k */, incr);
 	ASSERT(i == TF_PASSES, "CHECK_PKMOD4620 returns something other than the expected #TF_PASSES! Exponent not of the required form (odd prime or odd composite == any_of[960 possible values] (mod 4620).\n");
   #endif
 
