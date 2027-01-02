@@ -4901,6 +4901,9 @@ if(~pshift != p+78) {
 			double *fq0[16],*fq1[16],*fq2[16],/* *fqhi52[16], */ *fqinv0[16],*fqinv1[16],*fqinv2[16], *fx0[16],
 					*two13i, *two26f,*two26i, *two52f,*two52i;
 		  #ifndef USE_AVX2
+		   #ifndef MULTITHREAD
+			static	// As above: in single-thread mode these are only set by the init-mode call, so must persist across calls
+		   #endif
 			double *fx1[16],*fx2[16];
 		  #endif
 			/* x, carried between the asm statements in these registers - see the x78r<N> comment at the top of twopmodq80.h: */
