@@ -1800,8 +1800,14 @@ MME = 0;
 			}
 			mlucas_fprint(cbuf,pm1_standlone+1);
 			restart = TRUE;
-			if(qlo >= B2)	// qlo >= S2 upper limit - nothing to do but proceed to gcd
+			// The stage 2 loop runs not to B2 but to qhi = B2 + m*bigstep (see below), to process the primes just below
+			// B2 still pending in the pairing window, and its periodic checkpoints can land anywhere in [B2,qhi). Only
+			// a checkpoint at or past qhi is from a completed stage 2; any earlier one takes the restart path below:
+			if(qlo >= B2 + (uint64)m*bigstep) {	// qlo >= S2 loop upper limit - nothing to do but proceed to gcd
+				snprintf(cbuf,sizeof(cbuf), "INFO: %s savefile q[%" PRIu64 "] >= B2 + M*D[%" PRIu64 "] ... stage 2 for this interval is complete; proceeding to GCD of the stage 2 residue.\n",func,qlo,B2 + (uint64)m*bigstep);
+				mlucas_fprint(cbuf,pm1_standlone+1);
 				goto S2_RETURN;
+			}
 		}
 	}
 
@@ -2565,7 +2571,9 @@ S2_RETURN:
 	// nblk = (k - k0) = #bigstep-blocks (passes thru above loop) used in stage 2; np + ns + 2*nblk = #modmul.
 	// These are counted in 64 bits: past roughly B2 = 10^11 the pair and singleton counts no longer fit a uint32,
 	// and past 2^32 D-blocks neither does k - k0:
-	snprintf(cbuf,STR_MAX_LEN*2,"M = %2u: #buf = %4u, #pairs: %" PRIu64 ", #single: %" PRIu64 " (%5.2f%% paired), #blocks: %" PRIu64 ", #modmul: %" PRIu64 "\n",m,m*num_b,np,ns,100.0*2*np/(2*np+ns),nblk,np + ns + 2*nblk);
+	// Note the (2*np+ns) guard: on the 'savefile q >= B2 + M*D, nothing left to do' early-return above we never
+	// entered the bigstep loop, so np = ns = 0 and the %-paired figure would otherwise print as nan:
+	snprintf(cbuf,sizeof(cbuf),"M = %2u: #buf = %4u, #pairs: %" PRIu64 ", #single: %" PRIu64 " (%5.2f%% paired), #blocks: %" PRIu64 ", #modmul: %" PRIu64 "\n",m,m*num_b,np,ns,(2*np+ns) ? 100.0*2*np/(2*np+ns) : 0.0,nblk,np + ns + 2*nblk);
 	mlucas_fprint(cbuf,pm1_standlone+1);
 #ifndef PM1_STANDALONE
 
