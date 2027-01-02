@@ -3329,6 +3329,10 @@ MFACTOR_HELP:
 		// Loop #2:
 		//	printf("loop 2: m = %u, nprime = %u\n",m,nprime); exit(0);
 		/*	for( ; m < nprime; m += 32) {	*/
+			// The ASM loop tests its count at the bottom, so always does at least one pass. If Loop #1 handled all the primes -
+			// as when the largest is < bit_len, e.g. for F5, where they stop at 37 - the count starts at 0 and wraps, and the
+			// loop runs off the end of psmall[] and startval[]:
+			if(m < nprime) {
 			__asm__ volatile (\
 			"	movl	%[__m] ,%%edx 	\n\t"\
 			"	movq	%[__psmall]  ,%%rax 			\n\t	leaq (%%rax,%%rdx,4),%%rax	\n\t"/* &psmall[m] */\
@@ -3366,6 +3370,7 @@ MFACTOR_HELP:
 				 ,[__nprime] "r" (nprime-m)	\
 				: "cc","memory","k1","k2","k3","k4","cl","rax","rbx","rcx","rdx","rsi","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm30","xmm31"	/* Clobbered registers */\
 			);
+			}
 		/*	}	*/
 
 			} else	// sieve_has_sentinel: the vectorized sieve can't carry the sentinel; use the scalar loop below
