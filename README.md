@@ -98,6 +98,8 @@ Native Windows builds are experimental. For now, Windows users should use the [W
 
 To build with Clang or another compiler instead of GCC, run: `export CC=<compiler>`, for example: `export CC=clang`.
 
+To build for Knights Landing or Knights Mill (Xeon Phi x200 and 72x5 series) on a different computer, add `avx512_knl`, for example: `bash makemake.sh avx512_knl` or `bash makemake.sh mfac avx512_knl`. On those CPUs themselves, the script selects this mode automatically. It needs Clang, or one of these GCC versions: 13 or earlier, 14.5 or later 14.x, 15.4 or later 15.x, or 16.3 or later. The GCC 14, 15 and 16 releases before those generate instructions that these CPUs do not have ([GCC bug 127459](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=127459)), so the script checks for this and stops with an error.
+
 To build with your own compiler flags instead of the default ones (`-Wall -Wextra -g -O3`, plus link-time optimization where it works), set `CFLAGS`, for example: `CFLAGS='-g -Og -fsanitize=address,undefined' bash makemake.sh`. The flags for the SIMD build mode are still added, so you only need to give the optimization and debug flags. `CPPFLAGS` and `LDFLAGS` are added to the defaults rather than replacing them.
 
 #### Setup and Run

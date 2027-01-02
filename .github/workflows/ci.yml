@@ -618,8 +618,8 @@ jobs:
   Linux-KNL:
     name: Mlucas KNL
 
-    # Pinned: 24.04 ships GCC 13, which can target Knights Landing, alongside Clang 18. GCC 14 before 14.5
-    # generates AVX512VL even with -march=knl (GCC bug 127459), and GCC 15 dropped the flag.
+    # Pinned: 24.04 ships GCC 13, which can target Knights Landing, alongside Clang 18. GCC 14 before 14.5,
+    # 15 before 15.4 and 16 before 16.3 can't, as they generate AVX512VL even without -mavx512vl (GCC bug 127459).
     runs-on: ubuntu-24.04
     strategy:
       matrix:

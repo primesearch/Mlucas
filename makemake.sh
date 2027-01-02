@@ -223,7 +223,6 @@ static_libs() {
 # We saw it in GCC 14.2.0, 14.4.0, 15.3.0 and 16.2.1, but not in 13.3.0 or earlier. It was fixed on trunk and on
 # the 14, 15 and 16 release branches on 2026-10-29, so it is gone from GCC 14.5, 15.4 and 16.3 onwards, but every
 # earlier 14.x, 15.x and 16.x release still has it, which is why this check stays.
-# GCC 15 and later no longer accept -march=knl, so in practice only GCC 14 reaches the probe.
 # -std=gnu99 is what the real build uses; older compilers default to gnu89, which the kernel does not compile in.
 knl_emits_vl() {
 	"${CC:-gcc}" -S -std=gnu99 -O3 -w -D_GNU_SOURCE -DUSE_THREADS -DUSE_AVX512 -DINCLUDE_GMP=0 "$@" -o - src/radix48_ditN_cy_dif1.c |
@@ -233,6 +232,41 @@ knl_emits_vl() {
 				{ found = 1 }
 			END { exit !found }
 		'
+}
+
+# Adds the compiler flags for Knights Landing/Mill to ARGS, or exits if $CC can't target them:
+knl_args() {
+	# KNL/KNM have AVX512F and CD (plus ER and PF) but no DQ, BW or VL, so an 'avx512' build
+	# will not run on them.
+	local knl_arch knl_flag
+	# GCC 15 dropped -march=knl, but can still generate AVX512F code without AVX512VL. KNL/KNM have
+	# all of x86-64-v3 (AVX2, BMI, FMA, ...), so use that plus the AVX-512 flags instead.
+	if try_flag -march=knl; then
+		knl_arch=-march=knl
+	elif try_flag -march=x86-64-v3; then
+		knl_arch=-march=x86-64-v3
+	else
+		echo "Error: ${CC:-gcc} supports neither -march=knl nor -march=x86-64-v3, so it cannot target Knights Landing/Mill. Use GCC or Clang on x86-64 for this build mode, or build with 'avx512' instead if you are targeting Skylake-SP or later." >&2
+		exit 1
+	fi
+	ARGS+=(-DUSE_AVX512 "$knl_arch" -mavx512f -mavx512cd -mfma)
+	# GCC 14.1 to 14.4, 15.1 to 15.3, 16.1 and 16.2 generate AVX512VL instructions even so (GCC bug
+	# 127459, see knl_emits_vl above), so check the generated code.
+	if knl_emits_vl -mavx512f -mavx512cd -mfma "$knl_arch"; then
+		echo "Error: ${CC:-gcc} generates AVX512VL instructions even without -mavx512vl, which Knights Landing/Mill cannot execute. GCC 14 before 14.5, 15 before 15.4 and 16 before 16.3 are known to do this (GCC bug 127459). Use another GCC version or Clang for this build mode." >&2
+		exit 1
+	fi
+	# Clang 19 and later have dropped -mavx512er and -mavx512pf. The only code they enable, in
+	# mi64_modmul53_batch(), is currently unreachable, so the binary is the same without them.
+	for knl_flag in -mavx512er -mavx512pf; do
+		if try_flag "$knl_flag"; then
+			ARGS+=("$knl_flag")
+		else
+			echo "Warning: ${CC:-gcc} does not support $knl_flag, so building without it." >&2
+		fi
+	done
+	# Clang 18 warns in every file that its KNL support is going away; known, and not actionable here.
+	if try_flag -Werror -Wknl-knm-isa-support-removed; then ARGS+=(-Wno-knl-knm-isa-support-removed); fi
 }
 
 # GNU Make's -O (synchronize parallel-job output) flag needs Make >= 4.0 - probe for the flag itself
@@ -431,30 +465,7 @@ if [[ ${#MODES[*]} -eq 1 ]]; then
 			;;
 		avx512_knl)
 			echo "Building for AVX-512 on Knights Landing / Knights Mill in directory '${DIR}_${arg}'; the executable will be named '${TARGET}'"
-			# KNL/KNM have AVX512F and CD (plus ER and PF) but no DQ, BW or VL, so an 'avx512' build
-			# will not run on them.
-			ARGS+=(-DUSE_AVX512 -march=knl -mavx512f -mavx512cd -mfma)
-			if ! try_flag -march=knl; then
-				echo "Error: ${CC:-gcc} does not support -march=knl, so it cannot target Knights Landing/Mill. GCC removed the flag in 15. Use GCC <= 13, GCC 14.5 or a later 14.x, or Clang for this build mode, or build with 'avx512' instead if you are targeting Skylake-SP or later." >&2
-				exit 1
-			fi
-			# GCC 14 (before 14.5) accepts -march=knl but still generates AVX512VL instructions (GCC bug 127459,
-			# see knl_emits_vl above), so check the generated code.
-			if knl_emits_vl -mavx512f -mavx512cd -mfma -march=knl; then
-				echo "Error: ${CC:-gcc} accepts -march=knl but still generates AVX512VL instructions, which Knights Landing/Mill cannot execute. GCC 14 releases before 14.5 are known to do this (GCC bug 127459). Use GCC <= 13, GCC 14.5 or a later 14.x, or Clang for this build mode." >&2
-				exit 1
-			fi
-			# Clang 19 and later have dropped -mavx512er and -mavx512pf. The only code they enable, in
-			# mi64_modmul53_batch(), is currently unreachable, so the binary is the same without them.
-			for knl_flag in -mavx512er -mavx512pf; do
-				if try_flag "$knl_flag"; then
-					ARGS+=("$knl_flag")
-				else
-					echo "Warning: ${CC:-gcc} does not support $knl_flag, so building without it." >&2
-				fi
-			done
-			# Clang 18 warns in every file that its KNL support is going away; known, and not actionable here.
-			if try_flag -Werror -Wknl-knm-isa-support-removed; then ARGS+=(-Wno-knl-knm-isa-support-removed); fi
+			knl_args
 			;;
 		avx512)
 			echo "Building for AVX512 SIMD in directory '${DIR}_${arg}'; the executable will be named '${TARGET}'"
@@ -581,7 +592,7 @@ EOF
 			;;
 		avx512_knl)
 			echo -e "The CPU supports the AVX512 KNL SIMD build mode.\n"
-			ARGS+=(-DUSE_AVX512 -mavx512f -mavx512cd -mavx512er -mfma)
+			knl_args
 			;;
 		k1om)
 			echo -e "The CPU supports the IMCI512 SIMD build mode.\n"
