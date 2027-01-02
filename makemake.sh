@@ -435,13 +435,13 @@ if [[ ${#MODES[*]} -eq 1 ]]; then
 			# will not run on them.
 			ARGS+=(-DUSE_AVX512 -march=knl -mavx512f -mavx512cd -mfma)
 			if ! try_flag -march=knl; then
-				echo "Error: ${CC:-gcc} does not support -march=knl, so it cannot target Knights Landing/Mill. GCC removed the flag in 15. Use GCC <= 13 or Clang for this build mode, or build with 'avx512' instead if you are targeting Skylake-SP or later." >&2
+				echo "Error: ${CC:-gcc} does not support -march=knl, so it cannot target Knights Landing/Mill. GCC removed the flag in 15. Use GCC <= 13, GCC 14.5 or a later 14.x, or Clang for this build mode, or build with 'avx512' instead if you are targeting Skylake-SP or later." >&2
 				exit 1
 			fi
 			# GCC 14 (before 14.5) accepts -march=knl but still generates AVX512VL instructions (GCC bug 127459,
 			# see knl_emits_vl above), so check the generated code.
 			if knl_emits_vl -mavx512f -mavx512cd -mfma -march=knl; then
-				echo "Error: ${CC:-gcc} accepts -march=knl but still generates AVX512VL instructions, which Knights Landing/Mill cannot execute. GCC 14 releases before 14.5 are known to do this (GCC bug 127459). Use GCC <= 13 or Clang for this build mode." >&2
+				echo "Error: ${CC:-gcc} accepts -march=knl but still generates AVX512VL instructions, which Knights Landing/Mill cannot execute. GCC 14 releases before 14.5 are known to do this (GCC bug 127459). Use GCC <= 13, GCC 14.5 or a later 14.x, or Clang for this build mode." >&2
 				exit 1
 			fi
 			# Clang 19 and later have dropped -mavx512er and -mavx512pf. The only code they enable, in
