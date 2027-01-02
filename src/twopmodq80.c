@@ -5449,7 +5449,7 @@ if(~pshift != p+78) {
 						// but with half as many MULs, no ADDs or ROUNDs, and of course at twice the vector width. Use
 						// of the latter extensions will be triggered in my code via the USE_AVX512_I preprocessor flag.
 
-		uint64 twopmodq78_3WORD_DOUBLE_q32(uint64 p, uint64 k[], int init_sse2, int thr_id)
+		ATTR_NO_TSAN uint64 twopmodq78_3WORD_DOUBLE_q32(uint64 p, uint64 k[], int init_sse2, int thr_id)
 		{//	p = 17732269; k[0] = k[1] = k[2] = k[3] = 133912345560ull;	// Debug
 			const char func[] = "twopmodq78_3WORD_DOUBLE_q32";
 			 int32 j = 0;	/* This needs to be signed because of the LR binary exponentiation. */
@@ -6200,7 +6200,7 @@ if(~pshift != p+78) {
 			return r;
 		}
 
-		uint64 twopmodq78_3WORD_DOUBLE_q64(uint64 p, uint64 k[], int init_sse2, int thr_id)
+		ATTR_NO_TSAN uint64 twopmodq78_3WORD_DOUBLE_q64(uint64 p, uint64 k[], int init_sse2, int thr_id)
 		{
 			const char func[] = "twopmodq78_3WORD_DOUBLE_q64";
 			 int32 j = 0;	/* This needs to be signed because of the LR binary exponentiation. */
