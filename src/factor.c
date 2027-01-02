@@ -2466,8 +2466,13 @@ candidate factors that survive sieving.	*/
 		pass up to its last one, is now complete, which the savefile can say: record the next wave's first
 		pass as not yet started, or after the final wave, the whole range as done. A run killed partway
 		through a wave therefore resumes at the start of that wave. With one thread, PerPass_tfSieve()
-		has already checkpointed each pass, through to its end: */
+		has already checkpointed each pass, through to its end. A wave that stopped early on finding a factor is
+		not complete, so leave the savefile at the start of it, or a rerun would skip what it did not search: */
+	  #ifdef QUIT_WHEN_FACTOR_FOUND
+		if(NTHREADS > 1 && !tf_quit) {
+	  #else
 		if(NTHREADS > 1) {
+	  #endif
 			j = (pass < passmax) ? pass : passmax;	// Last pass of this wave
 			if(j < passmax)
 				i = write_savefile(RESTARTFILE, pstring, (uint32)j + 1, kmin, count_prev + count);
