@@ -3140,6 +3140,9 @@ MFACTOR_HELP:
 	reported once per pass whose sievelet happens to keep that bit - and every factor in the
 	other residue classes is silently skipped. */
 	k = kstart;
+  #if defined(USE_FLOAT) && defined(P1WORD)
+	const uint64 k_recheck = (1ull << (TWOPMODQ78_QMIN_BITS-1))/p[0];	// See twopmodq78_recheck_small_q()
+  #endif
 /************************ END(RESTART STUFF) *******************/
 
 	#ifdef MULTITHREAD
@@ -3970,6 +3973,12 @@ MFACTOR_HELP:
 							#endif	/* #ifdef USE_FLOAT */
 
 						#endif	/* endif(TRYQ == ...) */
+
+						#if defined(USE_FLOAT) && defined(P1WORD)
+							// The floating-point modpows miss small factors. k increases, so k_to_try[0] is the batch's smallest:
+							if(k_to_try[0] < k_recheck)
+								res = twopmodq78_recheck_small_q(p[0], k_to_try, TRYQ, res);
+						#endif
 
 							/* Print any factors that were found in the current batch: */
 							for(l = 0; l < TRYQ; l++)

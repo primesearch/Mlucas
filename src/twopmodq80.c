@@ -735,6 +735,29 @@ z0 = 6272576; z12 = 898312175313603; z=z0+a*z12	<*** z0 is +1 too large ***
         rvec[337938] = 1: Factor with k = 1596059422755180. Program: E3.0x
 */
 
+/*
+The modmuls of the twopmodq78_3WORD_DOUBLE* routines approximate the compares in their (mod q) reductions using just the
+leading 52 of the 78 bits. If those bits are equal the result can be off by q, which is harmless for the large q these
+routines are meant for, but for q < 2^26 those bits are all 0, and nearly every factor is missed. Above that the odds
+halve with each extra bit: of 40000 factors of each size, the worst of the routines (SSE2 _q4) missed 2771 at 34 bits,
+54 at 40 bits and none from 48 bits on.
+
+So redo any q = 2.k.p+1 < 2^TWOPMODQ78_QMIN_BITS of a batch of nk candidates in exact integer math. Input res is the
+bitmask one of the above routines returned for the batch; returns the corrected one. Only a run's smallest k's need this.
+*/
+uint64 twopmodq78_recheck_small_q(uint64 p, const uint64 k[], uint32 nk, uint64 res)
+{
+	const uint64 kmax = (1ull << (TWOPMODQ78_QMIN_BITS-1))/p;
+	uint32 j;
+	for(j = 0; j < nk; j++) {
+		if(k[j] < kmax && k[j] != 0) {	// k = 0 gives q = 1, which the caller must skip anyway
+			res &= ~(1ull << j);
+			res |= (uint64)(twopmodq63(p, 2*k[j]*p + 1) == 1) << j;
+		}
+	}
+	return res;
+}
+
 uint64 twopmodq78_3WORD_DOUBLE(uint64 p, uint64 k)
 {
 #if FAC_DEBUG
@@ -4881,7 +4904,9 @@ if(~pshift != p+78) {
 			static THREAD_LOCAL uint64 psave = 0, pshift;
 			static THREAD_LOCAL uint32 start_index, zshift;
 			static uint32 first_entry = TRUE;
-		  #ifndef USE_AVX2
+		  #ifdef USE_AVX2
+			double fermat = (double)(isPow2_64(p)<<1);	// *2 is b/c need to add 2 to the usual Mers-mod residue in the Fermat case
+		  #else
 			uint32 FERMAT = isPow2_64(p)<<1;	// *2 is b/c need to add 2 to the usual Mers-mod residue in the Fermat case
 		  #endif
 
@@ -5368,6 +5393,8 @@ if(~pshift != p+78) {
 				"vaddpd	%%ymm2,%%ymm2,%%ymm2		\n\t	vaddpd	%%ymm6,%%ymm6,%%ymm6		\n\t	vaddpd	%%ymm10,%%ymm10,%%ymm10			\n\t vaddpd	%%ymm14,%%ymm14,%%ymm14			\n\t"/* top 52 bits */\
 				/* And subtract q.lo26,hi52 - note q.lo26 is balanced-digit normalized and divided by 2^26, so do this sub prior to final >0 normalization below: */\
 			"vfnmadd231pd	 (%%rax),%%ymm7,%%ymm1	\n\t vfnmadd231pd 0x20(%%rax),%%ymm7,%%ymm5	\n\t vfnmadd231pd 0x40(%%rax),%%ymm7,%%ymm9		\n\t vfnmadd231pd 0x60(%%rax),%%ymm7,%%ymm13\n\t"/* -= qlo26 */\
+				"vbroadcastsd	%[__fermat],%%ymm0	\n\t"/* Add 2 if p = 2^n, since a factor of a Fermat number has 2^p == -1, i.e. 2*x - q = -1 here; adds 0 otherwise. Reg 0 is free at this point: */\
+				"vaddpd	%%ymm0,%%ymm1,%%ymm1	\n\t	vaddpd	%%ymm0,%%ymm5,%%ymm5	\n\t	vaddpd	%%ymm0,%%ymm9,%%ymm9	\n\t	vaddpd	%%ymm0,%%ymm13,%%ymm13	\n\t"\
 				"vsubpd	0x180(%%rax),%%ymm2,%%ymm2	\n\t	vsubpd	0x1a0(%%rax),%%ymm6,%%ymm6	\n\t	vsubpd	0x1c0(%%rax),%%ymm10,%%ymm10	\n\t	vsubpd	0x1e0(%%rax),%%ymm14,%%ymm14\n\t"/* -= qhi52 */\
 				/* Final-residue computation needs digits >= 0 normalization - since fq0 will get folded in with fq2 anyway, only need renormalize fq0: */\
 				"vmulpd	%%ymm3,%%ymm1,%%ymm1		\n\t	vmulpd	%%ymm3,%%ymm5,%%ymm5		\n\t	vmulpd	%%ymm3,%%ymm9,%%ymm9			\n\t vmulpd	%%ymm3,%%ymm13,%%ymm13			\n\t"/* xlo *= two26i */\
@@ -5394,6 +5421,7 @@ if(~pshift != p+78) {
 				: [__result] "=m" (r), "+x" (x78r0), "+x" (x78r1), "+x" (x78r2), "+x" (x78r4), "+x" (x78r5), "+x" (x78r6), "+x" (x78r8), "+x" (x78r9), "+x" (x78r10), "+x" (x78r12), "+x" (x78r13), "+x" (x78r14)	/* outputs: the template stores into r, and overwrites x */\
 				: [__fq0] "m" (dptr)	/* All inputs from memory addresses here */\
 				 ,[__two26f] "m" (two26f)	\
+				 ,[__fermat] "m" (fermat)	\
 				: "cc","memory","cl","rax","rbx","rcx","rdx","xmm3","xmm7","xmm11","xmm15"	/* Clobbered registers */\
 			);
 
@@ -5484,6 +5512,7 @@ if(~pshift != p+78) {
 			static THREAD_LOCAL double *sc_ptr;
 			double *dptr, dtmp;
 			double *tmp,*tm1;
+			double fermat = (double)(isPow2_64(p)<<1);	// *2 is b/c need to add 2 to the usual Mers-mod residue in the Fermat case
 		  #ifdef MULTITHREAD
 			static double *__r0;	// Base address for discrete per-thread local stores ...
 		  #else
@@ -6168,6 +6197,8 @@ if(~pshift != p+78) {
 				"vaddpd	%%zmm2,%%zmm2,%%zmm2		\n\t	vaddpd	%%zmm6,%%zmm6,%%zmm6		\n\t	vaddpd	%%zmm10,%%zmm10,%%zmm10			\n\t vaddpd	%%zmm14,%%zmm14,%%zmm14			\n\t"/* top 52 bits */\
 				/* And subtract q.lo26,hi52 - note q.lo26 is balanced-digit normalized and divided by 2^26, so do this sub prior to final >0 normalization below: */\
 				"vsubpd	     (%%rax),%%zmm1,%%zmm1	\n\t	vsubpd	0x040(%%rax),%%zmm5,%%zmm5	\n\t	vsubpd	0x080(%%rax),%%zmm9 ,%%zmm9		\n\t	vsubpd	0x0c0(%%rax),%%zmm13,%%zmm13\n\t"/* -= qlo26 */\
+				"vbroadcastsd	%[__fermat],%%zmm0	\n\t"/* Add 2 if p = 2^n, since a factor of a Fermat number has 2^p == -1, i.e. 2*x - q = -1 here; adds 0 otherwise. Reg 0 is free at this point: */\
+				"vaddpd	%%zmm0,%%zmm1,%%zmm1	\n\t	vaddpd	%%zmm0,%%zmm5,%%zmm5	\n\t	vaddpd	%%zmm0,%%zmm9,%%zmm9	\n\t	vaddpd	%%zmm0,%%zmm13,%%zmm13	\n\t"\
 				"vsubpd	0x300(%%rax),%%zmm2,%%zmm2	\n\t	vsubpd	0x340(%%rax),%%zmm6,%%zmm6	\n\t	vsubpd	0x380(%%rax),%%zmm10,%%zmm10	\n\t	vsubpd	0x3c0(%%rax),%%zmm14,%%zmm14\n\t"/* -= qhi52 */\
 				/* Final-residue computation needs digits >= 0 normalization - since fq0 will get folded in with fq2 anyway, only need renormalize fq0: */\
 				"vmulpd	%%zmm3,%%zmm1,%%zmm1		\n\t	vmulpd	%%zmm3,%%zmm5,%%zmm5		\n\t	vmulpd	%%zmm3,%%zmm9,%%zmm9			\n\t vmulpd	%%zmm3,%%zmm13,%%zmm13			\n\t"/* xlo *= two26i */\
@@ -6194,6 +6225,7 @@ if(~pshift != p+78) {
 				: [__result] "=m" (r)	/* outputs: the template stores into these */\
 				: [__fq0] "m" (dptr)	/* All inputs from memory addresses here */\
 				 ,[__two26f] "m" (two26f)	\
+				 ,[__fermat] "m" (fermat)	\
 				: "cc","memory","k0","k1","k2","k3","k4","k5","k6","k7","cl","rax","rbx","rcx","rdx","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15"	/* Clobbered registers */\
 			);
 
@@ -6235,6 +6267,7 @@ if(~pshift != p+78) {
 			static THREAD_LOCAL double *sc_ptr;
 			double *dptr, dtmp;
 			double *tmp,*tm1;
+			double fermat = (double)(isPow2_64(p)<<1);	// *2 is b/c need to add 2 to the usual Mers-mod residue in the Fermat case
 		  #ifdef MULTITHREAD
 			static double *__r0;	// Base address for discrete per-thread local stores ...
 		  #else
@@ -6883,6 +6916,8 @@ if(~pshift != p+78) {
 				"vaddpd	%%zmm2,%%zmm2,%%zmm2		\n\t	vaddpd	%%zmm6,%%zmm6,%%zmm6	\n\t	vaddpd	%%zmm10,%%zmm10,%%zmm10	\n\t	vaddpd	%%zmm14,%%zmm14,%%zmm14	\n\t"/* top 52 bits */\
 				/* And subtract q.lo26,hi52 - note q.lo26 is balanced-digit normalized and divided by 2^26, so do this sub prior to final >0 normalization below: */\
 				"vsubpd	     (%%rax),%%zmm1,%%zmm1	\n\t vsubpd	0x040(%%rax),%%zmm5,%%zmm5	\n\t vsubpd	0x080(%%rax),%%zmm9 ,%%zmm9	\n\t vsubpd	0x0c0(%%rax),%%zmm13,%%zmm13\n\t"/* -= qlo26 */\
+				"vbroadcastsd	%[__fermat],%%zmm0	\n\t"/* Add 2 if p = 2^n, since a factor of a Fermat number has 2^p == -1, i.e. 2*x - q = -1 here; adds 0 otherwise. Reg 0 is free at this point: */\
+				"vaddpd	%%zmm0,%%zmm1,%%zmm1	\n\t	vaddpd	%%zmm0,%%zmm5,%%zmm5	\n\t	vaddpd	%%zmm0,%%zmm9,%%zmm9	\n\t	vaddpd	%%zmm0,%%zmm13,%%zmm13	\n\t"\
 				"vsubpd	0x600(%%rax),%%zmm2,%%zmm2	\n\t vsubpd	0x640(%%rax),%%zmm6,%%zmm6	\n\t vsubpd	0x680(%%rax),%%zmm10,%%zmm10\n\t vsubpd	0x6c0(%%rax),%%zmm14,%%zmm14\n\t"/* -= qhi52 */\
 				/* Final-residue computation needs digits >= 0 normalization - since fq0 will get folded in with fq2 anyway, only need renormalize fq0: */\
 				"vmulpd	%%zmm3,%%zmm1,%%zmm1		\n\t	vmulpd	%%zmm3,%%zmm5,%%zmm5	\n\t	vmulpd	%%zmm3,%%zmm9,%%zmm9	\n\t	vmulpd	%%zmm3,%%zmm13,%%zmm13	\n\t"/* xlo *= two26i */\
@@ -6918,6 +6953,8 @@ if(~pshift != p+78) {
 				"vaddpd	%%zmm18,%%zmm18,%%zmm18		\n\t	vaddpd	%%zmm22,%%zmm22,%%zmm22	\n\t	vaddpd	%%zmm26,%%zmm26,%%zmm26	\n\t	vaddpd	%%zmm30,%%zmm30,%%zmm30	\n\t"/* top 52 bits */\
 				/* And subtract q.lo26,hi52 - note q.lo26 is balanced-digit normalized and divided by 2^26, so do this sub prior to final >0 normalization below: */\
 				"vsubpd	0x100(%%rax),%%zmm17,%%zmm17	\n\t vsubpd	0x140(%%rax),%%zmm21,%%zmm21	\n\t vsubpd	0x180(%%rax),%%zmm25,%%zmm25	\n\t vsubpd	0x1c0(%%rax),%%zmm29,%%zmm29\n\t"/* -= qlo26 */\
+				"vbroadcastsd	%[__fermat],%%zmm0	\n\t"/* Add 2 if p = 2^n, since a factor of a Fermat number has 2^p == -1, i.e. 2*x - q = -1 here; adds 0 otherwise. Reg 0 is free at this point: */\
+				"vaddpd	%%zmm0,%%zmm17,%%zmm17	\n\t	vaddpd	%%zmm0,%%zmm21,%%zmm21	\n\t	vaddpd	%%zmm0,%%zmm25,%%zmm25	\n\t	vaddpd	%%zmm0,%%zmm29,%%zmm29	\n\t"\
 				"vsubpd	0x700(%%rax),%%zmm18,%%zmm18	\n\t vsubpd	0x740(%%rax),%%zmm22,%%zmm22	\n\t vsubpd	0x780(%%rax),%%zmm26,%%zmm26\n\t vsubpd	0x7c0(%%rax),%%zmm30,%%zmm30\n\t"/* -= qhi52 */\
 				/* Final-residue computation needs digits >= 0 normalization - since fq0 will get folded in with fq2 anyway, only need renormalize fq0: */\
 				"vmulpd	%%zmm3,%%zmm17,%%zmm17		\n\t	vmulpd	%%zmm3,%%zmm21,%%zmm21	\n\t	vmulpd	%%zmm3,%%zmm25,%%zmm25	\n\t	vmulpd	%%zmm3,%%zmm29,%%zmm29	\n\t"/* xlo *= two26i */\
@@ -6944,6 +6981,7 @@ if(~pshift != p+78) {
 				: [__result] "=&m" (r)	/* output; early-clobber, as it is stored before the 2nd quartet re-reads fq0 and two26f */\
 				: [__fq0] "m" (dptr)	/* All inputs from memory addresses here */\
 				 ,[__two26f] "m" (two26f)	\
+				 ,[__fermat] "m" (fermat)	\
 				: "cc","memory","k0","k1","k2","k3","k4","k5","k6","k7","cl","rax","rbx","rcx","rdx","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm8","xmm9","xmm10", "xmm12","xmm13","xmm14", "xmm16","xmm17","xmm18", "xmm20","xmm21","xmm22", "xmm24","xmm25","xmm26", "xmm28","xmm29","xmm30"	/* Clobbered registers */\
 			);
 			return r;

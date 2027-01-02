@@ -196,14 +196,14 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 			"movslq	%[__j],%%rcx				\n\t"\
 			"shrq	%%cl,%%rsi					\n\t"\
 			"andq	$0x1,%%rsi					\n\t"\
-		"je twopmodq78_3wdq64_gcc64				\n\t"\
+		"je twopmodq78_3wdq64_gcc64_%=				\n\t"\
 			"vaddpd	%%zmm1,%%zmm1,%%zmm1		\n\t	vaddpd	%%zmm5,%%zmm5,%%zmm5		\n\t	vaddpd	%%zmm9,%%zmm9,%%zmm9			\n\t	vaddpd	%%zmm13,%%zmm13,%%zmm13			\n\t	vaddpd	%%zmm17,%%zmm17,%%zmm17			\n\t	vaddpd	%%zmm21,%%zmm21,%%zmm21			\n\t	vaddpd	%%zmm25,%%zmm25,%%zmm25			\n\t	vaddpd	%%zmm29,%%zmm29,%%zmm29			\n\t"/* low 26 bits */\
 			"vaddpd	%%zmm2,%%zmm2,%%zmm2		\n\t	vaddpd	%%zmm6,%%zmm6,%%zmm6		\n\t	vaddpd	%%zmm10,%%zmm10,%%zmm10			\n\t	vaddpd	%%zmm14,%%zmm14,%%zmm14			\n\t	vaddpd	%%zmm18,%%zmm18,%%zmm18			\n\t	vaddpd	%%zmm22,%%zmm22,%%zmm22			\n\t	vaddpd	%%zmm26,%%zmm26,%%zmm26			\n\t	vaddpd	%%zmm30,%%zmm30,%%zmm30			\n\t"/* top 52 bits */\
 			/* If x > q, subtract q: */\
 			"vcmppd $2,%%zmm2,%%zmm3,%%k1		\n\t	vcmppd $2,%%zmm6,%%zmm7,%%k2		\n\t	vcmppd $2,%%zmm10,%%zmm11,%%k3			\n\t	vcmppd $2,%%zmm14,%%zmm15,%%k4			\n\t	vcmppd $2,%%zmm18,%%zmm19,%%k5			\n\t	vcmppd $2,%%zmm22,%%zmm23,%%k6			\n\t	vcmppd $2,%%zmm26,%%zmm27,%%k7			\n\t	vcmppd $2,%%zmm30,%%zmm31,%%k0			\n\t kmovw %%k0,%%edi \n\t"/* bitmask = (qhi <= xhi)? In AVX512 version, mask-regs replace dest-regs m3,7,11,15,19,23,27,31 */\
 			"vsubpd %%zmm0,%%zmm1,%%zmm1%{%%k1%}\n\t	vsubpd	%%zmm4,%%zmm5,%%zmm5%{%%k2%}\n\t	vsubpd	%%zmm8 ,%%zmm9 ,%%zmm9 %{%%k3%}	\n\t	vsubpd	%%zmm12,%%zmm13,%%zmm13%{%%k4%}	\n\t	vsubpd	%%zmm16,%%zmm17,%%zmm17%{%%k5%}	\n\t	vsubpd	%%zmm20,%%zmm21,%%zmm21%{%%k6%}	\n\t	vsubpd	%%zmm24,%%zmm25,%%zmm25%{%%k7%}	\n\t	kmovw %%k1,%%ecx \n\t kmovw %%edi,%%k1	\n\t vsubpd %%zmm28,%%zmm29,%%zmm29%{%%k1%}	\n\t kmovw %%ecx,%%k1 \n\t"/* x % q, low 26 bits */\
 			"vsubpd	%%zmm3,%%zmm2,%%zmm2%{%%k1%}\n\t	vsubpd	%%zmm7,%%zmm6,%%zmm6%{%%k2%}\n\t	vsubpd	%%zmm11,%%zmm10,%%zmm10%{%%k3%}	\n\t	vsubpd	%%zmm15,%%zmm14,%%zmm14%{%%k4%}	\n\t	vsubpd	%%zmm19,%%zmm18,%%zmm18%{%%k5%}	\n\t	vsubpd	%%zmm23,%%zmm22,%%zmm22%{%%k6%}	\n\t	vsubpd	%%zmm27,%%zmm26,%%zmm26%{%%k7%}	\n\t	kmovw %%k1,%%ecx \n\t kmovw %%edi,%%k1	\n\t vsubpd %%zmm31,%%zmm30,%%zmm30%{%%k1%}	\n\t"/* no restore k1 here *//* x % q, top 52 bits */\
-		"twopmodq78_3wdq64_gcc64:	\n\t"\
+		"twopmodq78_3wdq64_gcc64_%=:	\n\t"\
 		/* } */\
 		/* Normalize the result: */\
 			"vmovaps		 (%%rbx),%%zmm3		\n\t	vmovaps	-0x40(%%rbx),%%zmm7			\n\t"/* two26i,f */\
@@ -377,14 +377,14 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 			"movslq	%[__j],%%rcx				\n\t"\
 			"shrq	%%cl,%%rsi					\n\t"\
 			"andq	$0x1,%%rsi					\n\t"\
-		"je twopmodq78_3wdq32_gcc64				\n\t"\
+		"je twopmodq78_3wdq32_gcc64_%=				\n\t"\
 			"vaddpd	%%zmm1,%%zmm1,%%zmm1		\n\t	vaddpd	%%zmm5,%%zmm5,%%zmm5		\n\t	vaddpd	%%zmm9,%%zmm9,%%zmm9			\n\t	vaddpd	%%zmm13,%%zmm13,%%zmm13			\n\t"/* low 26 bits */\
 			"vaddpd	%%zmm2,%%zmm2,%%zmm2		\n\t	vaddpd	%%zmm6,%%zmm6,%%zmm6		\n\t	vaddpd	%%zmm10,%%zmm10,%%zmm10			\n\t	vaddpd	%%zmm14,%%zmm14,%%zmm14			\n\t"/* top 52 bits */\
 			/* If x > q, subtract q: */\
 			"vcmppd $2,%%zmm2,%%zmm3,%%k1		\n\t	vcmppd $2,%%zmm6,%%zmm7,%%k2		\n\t	vcmppd $2,%%zmm10,%%zmm11,%%k3			\n\t	vcmppd $2,%%zmm14,%%zmm15,%%k4			\n\t"/* bitmask = (qhi <= xhi)? In AVX512 version, mask-regs k1-4 replace dest-regs m3,7,11,15 */\
 			"vsubpd %%zmm0,%%zmm1,%%zmm1%{%%k1%}\n\t	vsubpd	%%zmm4,%%zmm5,%%zmm5%{%%k2%}\n\t	vsubpd	%%zmm8 ,%%zmm9 ,%%zmm9 %{%%k3%}	\n\t	vsubpd	%%zmm12,%%zmm13,%%zmm13%{%%k4%}	\n\t"/* x % q, low 26 bits */\
 			"vsubpd	%%zmm3,%%zmm2,%%zmm2%{%%k1%}\n\t	vsubpd	%%zmm7,%%zmm6,%%zmm6%{%%k2%}\n\t	vsubpd	%%zmm11,%%zmm10,%%zmm10%{%%k3%}	\n\t	vsubpd	%%zmm15,%%zmm14,%%zmm14%{%%k4%}	\n\t"/* x % q, top 52 bits */\
-		"twopmodq78_3wdq32_gcc64:	\n\t"\
+		"twopmodq78_3wdq32_gcc64_%=:	\n\t"\
 		/* } */\
 		/* Normalize the result: */\
 			"vmovaps		 (%%rbx),%%zmm3		\n\t	vmovaps	-0x40(%%rbx),%%zmm7			\n\t"/* two26i,f */\
@@ -544,7 +544,7 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 			"movslq	%[__j],%%rcx			\n\t"\
 			"shrq	%%cl,%%rax				\n\t"\
 			"andq	$0x1,%%rax				\n\t"\
-		"je twopmodq78_3wdq16_iter0	\n\t"\
+		"je twopmodq78_3wdq16_iter0_%=	\n\t"\
 			"movq	%[__ax0],%%rax			\n\t"\
 			"vaddpd	%%ymm0,%%ymm0,%%ymm0		\n\t	vaddpd	%%ymm4,%%ymm4,%%ymm4		\n\t	vaddpd	%%ymm8,%%ymm8,%%ymm8		\n\t	vaddpd	%%ymm12,%%ymm12,%%ymm12		\n\t"/* low 26 bits */\
 			"vaddpd	%%ymm1,%%ymm1,%%ymm1		\n\t	vaddpd	%%ymm5,%%ymm5,%%ymm5		\n\t	vaddpd	%%ymm9,%%ymm9,%%ymm9		\n\t	vaddpd	%%ymm13,%%ymm13,%%ymm13		\n\t"/* top 52 bits */\
@@ -555,7 +555,7 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 			"vandpd	0x80(%%rax),%%ymm3,%%ymm3	\n\t	vandpd	0xa0(%%rax),%%ymm7,%%ymm7	\n\t	vandpd	0xc0(%%rax),%%ymm11,%%ymm11	\n\t	vandpd	0xe0(%%rax),%%ymm15,%%ymm15	\n\t"/* qlo26 & bitmask */\
 			"vsubpd	%%ymm3,%%ymm0,%%ymm0		\n\t	vsubpd	%%ymm7,%%ymm4,%%ymm4		\n\t	vsubpd	%%ymm11,%%ymm8,%%ymm8		\n\t	vsubpd	%%ymm15,%%ymm12,%%ymm12		\n\t"/* x % q, low 26 bits */\
 			"vsubpd	%%ymm2,%%ymm1,%%ymm1		\n\t	vsubpd	%%ymm6,%%ymm5,%%ymm5		\n\t	vsubpd	%%ymm10,%%ymm9,%%ymm9		\n\t	vsubpd	%%ymm14,%%ymm13,%%ymm13		\n\t"/* x % q, top 52 bits */\
-		"twopmodq78_3wdq16_iter0:	\n\t"\
+		"twopmodq78_3wdq16_iter0_%=:	\n\t"\
 		/* } */\
 		/* Normalize the result: */\
 			"vmovaps	0x20(%%rbx),%%ymm3		\n\t	vmovaps		(%%rbx),%%ymm7			\n\t"/* two26i,f */\
@@ -739,7 +739,7 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 			"movslq	%[__j],%%rcx				\n\t"\
 			"shrq	%%cl,%%rax					\n\t"\
 			"andq	$0x1,%%rax					\n\t"\
-		"je twopmodq78_3wdq16_gcc64				\n\t"\
+		"je twopmodq78_3wdq16_gcc64_%=				\n\t"\
 			"vaddpd	%%ymm2,%%ymm2,%%ymm2		\n\t	vaddpd	%%ymm6,%%ymm6,%%ymm6		\n\t	vaddpd	%%ymm10,%%ymm10,%%ymm10			\n\t vaddpd	%%ymm14,%%ymm14,%%ymm14				\n\t"/* top 52 bits */\
 			"vaddpd	%%ymm1,%%ymm1,%%ymm1		\n\t	vaddpd	%%ymm5,%%ymm5,%%ymm5		\n\t	vaddpd	%%ymm9,%%ymm9,%%ymm9			\n\t vaddpd	%%ymm13,%%ymm13,%%ymm13				\n\t"/* low 26 bits */\
 			/* If x > q, subtract q: */\
@@ -752,7 +752,7 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 			"vmovaps	-0x20(%%rbx),%%ymm0		\n\t"/* TWO26FLOAT */\
 		"vfnmadd231pd	%%ymm0,%%ymm3,%%ymm1	\n\t vfnmadd231pd	%%ymm0,%%ymm7,%%ymm5	\n\t vfnmadd231pd	%%ymm0,%%ymm11,%%ymm9		\n\t vfnmadd231pd	%%ymm0,%%ymm15,%%ymm13		\n\t"/* x % q, low 26 bits */\
 																																														/* (q0-2 premul'ed by 2^-26, so need *= 2^26) */\
-		"twopmodq78_3wdq16_gcc64:				\n\t"\
+		"twopmodq78_3wdq16_gcc64_%=:				\n\t"\
 		/* } */\
 		/* Normalize the result: */\
 			"vmovaps		 (%%rbx),%%ymm3		\n\t	vmovaps	-0x20(%%rbx),%%ymm7			\n\t"/* two26i,f */\
@@ -946,7 +946,7 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 			"movslq	%[__j],%%rcx			\n\t"\
 			"shrq	%%cl,%%rax				\n\t"\
 			"andq	$0x1,%%rax				\n\t"\
-		"je twopmodq78_3wdq16_gcc64	\n\t"\
+		"je twopmodq78_3wdq16_gcc64_%=	\n\t"\
 			"movq	%[__ax0],%%rax			\n\t"\
 			"vaddpd	%%ymm2,%%ymm2,%%ymm2		\n\t	vaddpd	%%ymm6,%%ymm6,%%ymm6		\n\t	vaddpd	%%ymm10,%%ymm10,%%ymm10		\n\t	vaddpd	%%ymm14,%%ymm14,%%ymm14		\n\t"/* top 52 bits */\
 			"vaddpd	%%ymm1,%%ymm1,%%ymm1		\n\t	vaddpd	%%ymm5,%%ymm5,%%ymm5		\n\t	vaddpd	%%ymm9,%%ymm9,%%ymm9		\n\t	vaddpd	%%ymm13,%%ymm13,%%ymm13		\n\t"/* low 26 bits */\
@@ -958,7 +958,7 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 			"vandpd	0x80(%%rax),%%ymm3,%%ymm3	\n\t	vandpd	0xa0(%%rax),%%ymm7,%%ymm7	\n\t	vandpd	0xc0(%%rax),%%ymm11,%%ymm11	\n\t	vandpd	0xe0(%%rax),%%ymm15,%%ymm15	\n\t"/* qlo26 & bitmask */\
 			"vsubpd	%%ymm0,%%ymm2,%%ymm2		\n\t	vsubpd	%%ymm4,%%ymm6,%%ymm6		\n\t	vsubpd	%%ymm8,%%ymm10,%%ymm10		\n\t	vsubpd	%%ymm12,%%ymm14,%%ymm14		\n\t"/* x % q, top 52 bits */\
 			"vsubpd	%%ymm3,%%ymm1,%%ymm1		\n\t	vsubpd	%%ymm7,%%ymm5,%%ymm5		\n\t	vsubpd	%%ymm11,%%ymm9,%%ymm9		\n\t	vsubpd	%%ymm15,%%ymm13,%%ymm13		\n\t"/* x % q, low 26 bits */\
-		"twopmodq78_3wdq16_gcc64:	\n\t"\
+		"twopmodq78_3wdq16_gcc64_%=:	\n\t"\
 		/* } */\
 		/* Normalize the result: */\
 			"vmovaps		 (%%rbx),%%ymm3		\n\t	vmovaps	-0x20(%%rbx),%%ymm7		\n\t"/* two26i,f */\
@@ -1174,7 +1174,7 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 			"movslq	%[__j],%%rcx			\n\t"\
 			"shrq	%%cl,%%rax				\n\t"\
 			"andq	$0x1,%%rax				\n\t"\
-		"je	twopmodq78_3wdq8	\n\t"\
+		"je	twopmodq78_3wdq8_%=	\n\t"\
 			"/* Double: Use that high part < 2^52 (strictly >= 0): xhi52,xlo26 in ymm2,ymm1; qhi52,qlo26 in ymm0,ymm5 */\n\t"\
 			"vmovaps		%%ymm0,%%ymm6				\n\t	vmovaps		%%ymm8 ,%%ymm14			/* cpy of qhi */\n\t"\
 			"vaddpd		%%ymm2,%%ymm2,%%ymm2		\n\t	vaddpd		%%ymm10,%%ymm10,%%ymm10	/* top 52 bits */\n\t"\
@@ -1185,7 +1185,7 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 			"vandpd		%%ymm6,%%ymm5,%%ymm5		\n\t	vandpd		%%ymm14,%%ymm13,%%ymm13	/* qlo26 & bitmask */\n\t"\
 			"vsubpd		%%ymm0,%%ymm2,%%ymm2		\n\t	vsubpd		%%ymm8 ,%%ymm10,%%ymm10	/* x mod q, top 52 bits */\n\t"\
 			"vsubpd		%%ymm5,%%ymm1,%%ymm1		\n\t	vsubpd		%%ymm13,%%ymm9 ,%%ymm9	/* x mod q, low 26 bits */\n\t"\
-		"twopmodq78_3wdq8:	\n\t"\
+		"twopmodq78_3wdq8_%=:	\n\t"\
 		"/* } */\n\t"\
 			"/* Normalize the result: */\n\t"\
 			"vmovaps	0x320(%%rdx),%%ymm4				\n\t	vmovaps	0x320(%%rdx),%%ymm12		\n\t"\
@@ -1382,7 +1382,7 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 			"shrq	%%cl,%%rax			\n\t"\
 			"andq	$0x1,%%rax			\n\t"\
 		/* Double: Use that high part < 2^52 (strictly >= 0): xhi52,xlo26 in xmm2,xmm1; qhi52,qlo26 in 0xc0(%%rdx),0x40(%%rax): */\
-		"je twopmodq78_3wdq8_gcc64	\n\t"\
+		"je twopmodq78_3wdq8_gcc64_%=	\n\t"\
 			"movq	%[__ax0],%%rax		\n\t"\
 			"addpd	%%xmm2,%%xmm2		\n\t	addpd	%%xmm6,%%xmm6		\n\t	addpd	%%xmm10,%%xmm10		\n\t	addpd	%%xmm14,%%xmm14		\n\t"/* top 52 bits */\
 			"addpd	%%xmm1,%%xmm1		\n\t	addpd	%%xmm5,%%xmm5		\n\t	addpd	%%xmm9,%%xmm9		\n\t	addpd	%%xmm13,%%xmm13		\n\t"/* low 26 bits */\
@@ -1394,7 +1394,7 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 			"andpd	0x40(%%rax),%%xmm3	\n\t	andpd	0x50(%%rax),%%xmm7	\n\t	andpd	0x60(%%rax),%%xmm11	\n\t	andpd	0x70(%%rax),%%xmm15	\n\t"/* qlo26 & bitmask */\
 			"subpd	%%xmm0,%%xmm2		\n\t	subpd	%%xmm4,%%xmm6		\n\t	subpd	%%xmm8,%%xmm10		\n\t	subpd	%%xmm12,%%xmm14		\n\t"/* x % q, top 52 bits */\
 			"subpd	%%xmm3,%%xmm1		\n\t	subpd	%%xmm7,%%xmm5		\n\t	subpd	%%xmm11,%%xmm9		\n\t	subpd	%%xmm15,%%xmm13		\n\t"/* x % q, low 26 bits */\
-		"twopmodq78_3wdq8_gcc64:	\n\t"\
+		"twopmodq78_3wdq8_gcc64_%=:	\n\t"\
 		/* } */\
 		/* Normalize the result: */\
 			"movaps		 (%%rbx),%%xmm3		\n\t	movaps	-0x10(%%rbx),%%xmm7		\n\t"/* two26i,f */\
@@ -1606,7 +1606,7 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 			"movslq	%[__j],%%rcx			\n\t"\
 			"shrq	%%cl,%%rax				\n\t"\
 			"andq	$0x1,%%rax				\n\t"\
-		"je	twopmodq78_3wdq4			\n\t"\
+		"je	twopmodq78_3wdq4_%=			\n\t"\
 		"/* Double: Use that high part < 2^52 (strictly >= 0): xhi52,xlo26 in xmm2,xmm1; qhi52,qlo26 in xmm0,xmm5 */\n\t"\
 		"	movaps		%%xmm0,%%xmm6		\n\t	movaps		%%xmm8 ,%%xmm14	/* cpy of qhi */			\n\t"\
 		"	addpd		%%xmm2,%%xmm2		\n\t	addpd		%%xmm10,%%xmm10	/* top 52 bits */			\n\t"\
@@ -1617,7 +1617,7 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 		"	andpd		%%xmm6,%%xmm5		\n\t	andpd		%%xmm14,%%xmm13	/* qlo26 & bitmask */		\n\t"\
 		"	subpd		%%xmm0,%%xmm2		\n\t	subpd		%%xmm8 ,%%xmm10	/* x mod q, top 52 bits */	\n\t"\
 		"	subpd		%%xmm5,%%xmm1		\n\t	subpd		%%xmm13,%%xmm9	/* x mod q, low 26 bits */	\n\t"\
-		"twopmodq78_3wdq4:					\n\t"\
+		"twopmodq78_3wdq4_%=:					\n\t"\
 			"/* } */						\n\t"\
 			"/* Normalize the result: */	\n\t"\
 			"movaps	0x210(%%rdx),%%xmm4		\n\t"\
@@ -1827,7 +1827,7 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 			"movslq	%[__j],%%rcx			\n\t"\
 			"shrq	%%cl,%%rax				\n\t"\
 			"andq	$0x1,%%rax				\n\t"\
-		"je	twopmodq78_3wdq4			\n\t"\
+		"je	twopmodq78_3wdq4_%=			\n\t"\
 		"/* Double: Use that high part < 2^52 (strictly >= 0): xhi52,xlo26 in xmm2,xmm1; qhi52,qlo26 in xmm0,xmm5 */\n\t"\
 		"	movaps		%%xmm0,%%xmm6		\n\t	movaps		%%xmm8 ,%%xmm14	/* cpy of qhi */			\n\t"\
 		"	addpd		%%xmm2,%%xmm2		\n\t	addpd		%%xmm10,%%xmm10	/* top 52 bits */			\n\t"\
@@ -1838,7 +1838,7 @@ register variable bound to it in all of ymm<n>, so GCC builds use that. */
 		"	andpd		%%xmm6,%%xmm5		\n\t	andpd		%%xmm14,%%xmm13	/* qlo26 & bitmask */		\n\t"\
 		"	subpd		%%xmm0,%%xmm2		\n\t	subpd		%%xmm8 ,%%xmm10	/* x mod q, top 52 bits */	\n\t"\
 		"	subpd		%%xmm5,%%xmm1		\n\t	subpd		%%xmm13,%%xmm9	/* x mod q, low 26 bits */	\n\t"\
-		"twopmodq78_3wdq4:					\n\t"\
+		"twopmodq78_3wdq4_%=:					\n\t"\
 			"/* } */						\n\t"\
 			"/* Normalize the result: */	\n\t"\
 			"movaps	0x210(%%rdx),%%xmm4		\n\t	movaps	0x210(%%rdx),%%xmm12	\n\t"\
