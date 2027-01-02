@@ -133,6 +133,55 @@ The (very rough) time estimates are for 1000 iterations done using 4 or more cor
  -s all		Runs 100 or 1000--iteration self-tests of all the above FFT lengths.
  -s a		This will take around 12 hours on a fast CPU.
 
+ -s cover	Coverage sweep: runs 100 or 1000-iteration self-tests at the supported FFT lengths
+ -s c		which have NO row in the built-in reference-exponent table and which the tiers above
+			therefore never reach - the odd-31 and odd-63 families, 992K through 32M. These are
+			the only lengths at which leading FFT radices 63, 992, 1008 and 4032 are ever used.
+			No new reference data is needed: the residue after a fixed number of iterations
+			depends only on the exponent and the iteration count, not on the FFT length, so each
+			swept length borrows the exponent and stored residues of the nearest tabulated length
+			at or below it. Roughly the cost of '-s l'.
+			Cannot be combined with -fft, -radset, -m or -f.
+
+	Only one -s option may be given per run.
+
+	Exit status of any of the above: 0 if every radix set tried either matched its reference or
+	was skipped for a reason that does not impugn the answer; 1 if any case returned a wrong
+	answer (residue mismatch, disagreement between radix sets at one FFT length, or an
+	identically-zero residue); 2 if there were no wrong answers but some FFT length had too few
+	usable radix sets to be tested at all. A one-line summary is printed at the end either way.
+	A self-test stopped by a signal (Ctrl-C, SIGTERM, ...) is not completed: it ends as that signal
+	would have, so a shell reports 128 plus the signal number (130 for Ctrl-C, 143 for SIGTERM), and
+	no summary is printed.
+
+	-report {file}, with any of the above or with -fft and -iters (and -radset): append one JSON
+	object per line to {file} for each radix set tried, each FFT length and the end of the run, so
+	that a program running the self-tests can read their outcome without parsing the text written
+	for people. Given without a self-test, -report is an error (status 1) and {file} is not created.
+	{file} can be a FIFO or a descriptor inherited from the caller (/dev/fd/N). The file is opened in
+	append mode, so it may already hold the records of earlier runs: use a fresh file, FIFO or
+	descriptor per run, or note the file's size before the run and read from there. The report of
+	this run is complete only if it ends with its "done" record; an interrupted or killed run, or one
+	stopped by an invalid argument, has none. Without -report nothing changes.
+	  "radix_set": "status" is one of
+		passed      completed, roundoff within the limit, residue compared and matched;
+		unverified  completed, roundoff within the limit, but nothing to compare the residue with;
+		wrong       residue differs from the reference or from the other radix sets, or is zero;
+		roundoff    completed, correct residue if one was compared, but above the roundoff limit;
+		halted      stopped by an error (e.g. ERR_CARRY, ERR_ROUNDOFF, ERR_DWT_UNWEIGHT);
+		skipped     not computed: not available in this build, or not runnable here (thread
+		            count, residue shift, FFT length too small for the SIMD width).
+	  "check" says how the residue was checked ("reference", "consensus" with the first radix set
+	  which completed at this FFT length, "anchor" for that first one, "none"), "agreed" whether it
+	  matched (null if nothing was compared), "error" the error code if any. A wrong residue is
+	  reported as "wrong" even when the roundoff limit was also exceeded
+	  ("roundoff_limit_exceeded"), although the exit status above counts that case as unusable.
+	  "fft_length": "tuning" holds the radix sets passed, tried and unavailable as counted for the
+	  exit status above, "usable" whether that is enough for a cfg-file entry, "cfg_written" whether
+	  one was written, "by_status" the counts of this length's radix_set records.
+	  "done": the totals by status and "exit_status", the status the run exits with.
+	If {file} cannot be written, the run stops with exit status 3.
+
  -s xl		[The 'h' form is short for 'huge'.] Runs 100 or 1000-iteration self-tests on a set
  -s h		of 16 M(p), covering FFT lengths 64M-240M. This will take several days on a fast CPU.
 
